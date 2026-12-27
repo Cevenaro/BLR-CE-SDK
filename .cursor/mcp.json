@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "blr-ce": {
+      "command": "py",
+      "args": ["-3.13", "${workspaceFolder}/mcp/server.py"]
+    }
+  }
+}

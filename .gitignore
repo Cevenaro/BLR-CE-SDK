@@ -1,0 +1,8 @@
+/Blacklight Retribution Community Editor/
+/mcp/logs/
+/mcp/cooks/
+/converter/v841*/
+/converter/dlc-stage/
+/converter/native-cook*/
+__pycache__/
+*.dmp

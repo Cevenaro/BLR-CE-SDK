@@ -1,0 +1,6 @@
+THIS MATERIAL IS NOT MADE OR SUPPORTED BY HARDSUIT LABS
+
+Maps and tools by Cevenaro (https://github.com/Cevenaro). Free, for use with Blacklight: Retribution only.
+
+This repository does not contain the Community Editor. You need your own copy, and its terms of use
+(Blacklight_Editor_TERMS_OF_USE.txt in the editor folder) apply to it and to maps made with it.
