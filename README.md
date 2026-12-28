@@ -15,7 +15,7 @@ You need Windows, [Python 3.13](https://www.python.org/downloads/) and the Commu
 
 1. Download or clone this repo.
 2. Copy the `Blacklight Retribution Community Editor` folder from `steamapps\common` into it. Copy it, don't move it.
-3. Close the editor and run `install.bat`. It downloads the SDK (42 MB) from this repo's releases.
+3. Close the editor and run `install.bat`. It downloads the SDK (48 MB) from this repo's releases.
 4. Start the editor. After a few seconds the menu bar shows **BLR SDK**. Check the game folders in **BLR SDK > Settings**.
 5. Open this folder in Cursor and enable the `blr-ce` MCP server.
 
