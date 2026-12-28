@@ -1,0 +1,162 @@
+"""The bake of a map from the editor sources to a tested and packed bundle for each game."""
+from __future__ import annotations
+
+import collections
+import json
+import os
+import shutil
+import time
+
+from texport import port
+
+from . import build, bundle, cooker, navigation, play, validate
+from .settings import COOKED, Settings
+
+TARGETS = ('1.40', '3.02')
+RESULT = 'build.json'
+
+
+def maps(editor: str) -> list:
+    """Every map of the editor with its sublevels."""
+    out = []
+    for root, dirs, files in os.walk(build.editor_paths(editor)['maps']):
+        dirs.sort()
+        own = sorted((f for f in files if f.lower().endswith('.fmap')), key=lambda f: (len(f), f.lower()))
+        stems = {os.path.splitext(f)[0].lower() for f in own}
+        for f in own:
+            stem = os.path.splitext(f)[0]
+            parts = stem.lower().split('_')
+            if any('_'.join(parts[:k]) in stems for k in range(1, len(parts))):
+                continue        # a sublevel
+            subs = [os.path.splitext(x)[0] for x in own if x.lower().startswith(stem.lower() + '_')]
+            out.append({'name': stem, 'file': os.path.join(root, f), 'sublevels': subs,
+                        'time': max(os.path.getmtime(os.path.join(root, x + '.fmap')) for x in [stem] + subs)})
+    return sorted(out, key=lambda m: m['name'].lower())
+
+
+def folder_of(s: Settings, name: str, target: str = '') -> str:
+    return os.path.join(s.home, 'builds', name, target) if target else os.path.join(s.home, 'builds', name)
+
+
+def last_build(s: Settings, name: str, target: str) -> dict | None:
+    try:
+        with open(os.path.join(folder_of(s, name, target), RESULT), encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def environment(s: Settings, target: str, progress=print) -> port.Env:
+    cfg = s.build_config()
+    return port.Env(dict(port.DEFAULTS, live140=cfg['live140'], game302=cfg['cooked302'],
+                         cooked302=build.editor_paths(cfg['editor'])['cooked'], target=target), log=progress)
+
+
+def tfc_folders(s: Settings, target: str, *own) -> list:
+    cooked = os.path.join(s.game(target), COOKED)
+    out = list(own) + [cooked]
+    if target == '1.40':
+        dlc = os.path.join(s.game(target), 'FoxGame', 'DLC', 'PCConsole')
+        out += [os.path.join(dlc, d) for d in sorted(os.listdir(dlc))] if os.path.isdir(dlc) else []
+    return out
+
+
+def check_files(s: Settings, target: str, files, folder: str, progress=print) -> dict:
+    """Validates written packages against the shader caches and texture caches of the game."""
+    env, dirs = environment(s, target, progress), tfc_folders(s, target, folder)
+    counts, problems = collections.Counter(), []
+    for f in files:
+        progress('Checking %s' % os.path.basename(f))
+        r = validate.validate(f, env, dirs)
+        counts.update(r['counts'])
+        problems += ['%s: %s' % (os.path.basename(f), x) for x in r['problems']]
+    return {'counts': dict(counts), 'problems': problems}
+
+
+def bake(s: Settings, name: str, targets, friendly: str = '', version: str = '1.0.0', banner: str = '', progress=print) -> dict:
+    """Cooks a map once, then converts, checks and packs it for each target."""
+    targets = [t for t in TARGETS if t in targets]
+    if not targets:
+        raise build.BuildError('Choose 1.40, 3.02 or both.')
+    for t in targets:
+        s.game(t)
+    cfg = s.build_config()
+    free = shutil.disk_usage(s.home).free
+    if free < 6 << 30:
+        raise build.BuildError('The disk has %.1f GB free. A bake needs 6 GB.' % (free / 2 ** 30))
+    t0 = time.time()
+    with cooker.only_one(s.home):
+        progress('Cooking %s' % name)
+        log = os.path.join(s.home, 'logs', 'cook-%s.log' % name)
+        cooked = build.cook(cfg['editor'], name, log, progress)
+        progress('The cook took %d s and made %d levels' % (cooked['seconds'], len(cooked['files'])))
+        out = {'map': name, 'cook_seconds': cooked['seconds'], 'cook_log': log, 'cook_errors': cooked['errors'], 'targets': {}}
+        for t in targets:
+            out['targets'][t] = _finish(s, cfg, cooked, name, t, friendly, version, banner, progress)
+    out['seconds'] = round(time.time() - t0)
+    return out
+
+
+def _finish(s, cfg, cooked, name, target, friendly, version, banner, progress) -> dict:
+    final = folder_of(s, name, target)
+    work = final + '.new'
+    shutil.rmtree(work, ignore_errors=True)
+    raw = os.path.join(work, 'packages')
+    made = build.convert(cfg, cooked['files'], name, target, raw, progress, cooked['ready'])
+    packages = [f for f in made['files'].values() if not f.endswith('.tfc')]
+    checked = check_files(s, target, packages, raw, progress)
+    problems = checked['problems'] + ['%s: the largest mip is missing' % m for m in made['lost_mips']] + [
+        'The object %s is in no file of the game' % u for u in made['unresolved']]
+    hints = navigation.hints(packages)
+    progress('Packing %s for %s' % (name, target))
+    if target == '1.40':
+        packed = bundle.bundle_140(name, made['files'], work, friendly=friendly, banner=banner or None, version=version)
+    else:
+        packed = bundle.bundle_302(name, made['files'], work, friendly=friendly, version=version)
+    shutil.rmtree(raw)
+    packed = {k: v.replace(work, final) if isinstance(v, str) else v for k, v in packed.items()}
+    result = {'map': name, 'target': target, 'time': time.strftime('%Y-%m-%d %H:%M:%S'), 'version': version, 'folder': final,
+              'tree': os.path.join(final, 'FoxGame'), 'problems': problems, 'counts': checked['counts'],
+              'hints': hints, 'report': made['report'], 'details': made['details'], 'packed': packed}
+    with open(os.path.join(work, RESULT), 'w', encoding='utf-8') as f:
+        json.dump(result, f, indent=1)
+    if os.path.exists(final):
+        shutil.rmtree(final)
+    os.makedirs(os.path.dirname(final), exist_ok=True)
+    os.replace(work, final)
+    progress('%s for %s is ready, with %d problems' % (name, target, len(problems)))
+    return {k: result[k] for k in ('folder', 'problems', 'hints', 'counts', 'packed', 'report')}
+
+
+def installed(s: Settings, target: str) -> list:
+    """The maps of the SDK that are in the game folder."""
+    record = os.path.join(s.game(target), 'FoxGame', 'blrsdk-installed.json')
+    if not os.path.exists(record):
+        return []
+    with open(record, encoding='utf-8') as f:
+        return sorted(json.load(f))
+
+
+def install(s: Settings, name: str, target: str) -> dict:
+    game = s.game(target)
+    b = last_build(s, name, target)
+    if not b:
+        raise build.BuildError('Bake %s for %s first.' % (name, target))
+    if play.is_running(game):
+        raise build.BuildError('Close Blacklight %s first. The game keeps its files open.' % target)
+    return bundle.install(b['tree'], game)
+
+
+def play_map(s: Settings, name: str, target: str, mode: str = 'TDM', bots: int = 0, width: int = 1280, height: int = 720) -> dict:
+    r = install(s, name, target)
+    g = play.start_map(s.game(target), target, name, mode, width=width, height=height, bots=bots)
+    return dict(r, pid=g.pid, map=name, target=target)
+
+
+def test_map(s: Settings, name: str, target: str, mode: str = 'TDM', seconds: int = 60, progress=print) -> dict:
+    """Loads the baked map in the game on a hidden desktop, with pictures."""
+    install(s, name, target)
+    shots = os.path.join(folder_of(s, name, target), 'test')
+    # DirectX 9 of the 3.02 game has no floating point targets on a hidden desktop.
+    return play.test_map(s.game(target), target, name, mode, seconds, shots, progress=progress,
+                         extra='-d3d11' if target == '3.02' else '')

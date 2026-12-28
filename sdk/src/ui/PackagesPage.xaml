@@ -1,0 +1,43 @@
+<UserControl x:Class="BlrSdk.PackagesPage" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:BlrSdk">
+    <DockPanel Margin="10">
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <TextBlock Text="Files of" VerticalAlignment="Center" Margin="0,0,6,0" />
+            <ComboBox x:Name="SourceBox" MinWidth="110" SelectionChanged="OnSource" Margin="0,0,10,0" />
+            <Button DockPanel.Dock="Right" Content="Read again" Click="OnIndex" Margin="6,0,0,0"
+                    ToolTip="Reads new and changed packages into the search index." />
+            <ComboBox x:Name="ClassBox" DockPanel.Dock="Right" MinWidth="240" Margin="10,0,0,0" SelectionChanged="OnFilter" />
+            <TextBox x:Name="SearchBox" Tag="Search the objects of the selected package" TextChanged="OnSearch" KeyDown="OnSearchKey"
+                     ToolTip="Shows the objects whose path contains every word. Select All packages to search everywhere." />
+        </DockPanel>
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+            <Button x:Name="ImportButton" Content="Import into the editor" Style="{StaticResource Primary}" Click="OnImport"
+                    ToolTip="Copies the checked assets with everything that they use into packages of the editor. The editor keeps an asset that it has already." />
+            <Button x:Name="PortButton" Content="Send to the porter" Click="OnPort" ToolTip="Opens the checked assets in the porter, which makes a package for the other game." />
+            <Button Content="Export files" Click="OnExport" Margin="16,0,6,0" ToolTip="Writes the checked objects as files, such as pictures and meshes." />
+            <ComboBox x:Name="FormatBox" MinWidth="120" Margin="0,0,12,0" ToolTip="Sets the file format. Automatic writes pictures as png and meshes as obj." />
+            <Button x:Name="ClearButton" DockPanel.Dock="Right" Content="Uncheck all" Click="OnClear" Margin="6,0,0,0" />
+            <TextBlock x:Name="CountText" Style="{StaticResource Hint}" VerticalAlignment="Center" />
+        </DockPanel>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="230" MinWidth="120" />
+                <ColumnDefinition Width="5" />
+                <ColumnDefinition Width="*" MinWidth="260" />
+                <ColumnDefinition Width="5" />
+                <ColumnDefinition Width="*" MinWidth="260" />
+            </Grid.ColumnDefinitions>
+            <DockPanel>
+                <TextBox x:Name="PackageFilter" Tag="Filter the packages" DockPanel.Dock="Top" Margin="0,0,0,4" TextChanged="OnPackageFilter"
+                         ToolTip="Shows the packages whose file name contains this text." />
+                <Button x:Name="RepairButton" Content="Repair this package" DockPanel.Dock="Bottom" Margin="0,4,0,0" Visibility="Collapsed" Click="OnRepair"
+                        ToolTip="Corrects the file positions in the package. The old file goes into the folder SDK\backup." />
+                <ListBox x:Name="PackageList" SelectionChanged="OnPackage" />
+            </DockPanel>
+            <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="Transparent" />
+            <local:ObjectTable x:Name="Table" Grid.Column="2" />
+            <GridSplitter Grid.Column="3" HorizontalAlignment="Stretch" Background="Transparent" />
+            <local:ObjectView x:Name="Details" Grid.Column="4" />
+        </Grid>
+    </DockPanel>
+</UserControl>

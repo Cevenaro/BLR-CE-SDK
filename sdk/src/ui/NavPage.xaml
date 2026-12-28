@@ -1,0 +1,51 @@
+<UserControl x:Class="BlrSdk.NavPage" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:BlrSdk">
+    <DockPanel Margin="10">
+        <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}" Margin="0,0,0,8"
+                   Text="Bots walk only on the navigation mesh of a map. Orange floor has no way to the main floor, so a bot there is stuck. Purple floor has only a way out, and this is normal for a spawn room. A red point is a spawn or an objective without good floor." />
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+            <Button x:Name="SaveButton" Content="Save a repaired copy" Style="{StaticResource Primary}" Click="OnSave" IsEnabled="False" />
+            <Button x:Name="ConnectButton" Content="Connect" Click="OnConnect" IsEnabled="False"
+                    ToolTip="Links two selected polygons. Polygons with a shared side get a walk link. A height difference gets a drop, and a jump up to 140 units. A gap up to 150 units gets a jump each way." />
+            <Button x:Name="RemoveButton" Content="Remove" Click="OnRemove" IsEnabled="False" ToolTip="Takes the selected floor out of the mesh. Bots do not walk there." />
+            <Button x:Name="UndoButton" Content="Undo" Click="OnUndo" IsEnabled="False" />
+            <Button x:Name="LooseButton" Content="Select the loose floor" Click="OnLoose" IsEnabled="False" ToolTip="Selects all orange floor." />
+            <Button x:Name="NoneButton" Content="Select nothing" Click="OnNone" IsEnabled="False" />
+            <TextBlock x:Name="CountText" Style="{StaticResource Hint}" VerticalAlignment="Center" />
+            <Button x:Name="InstallButton" DockPanel.Dock="Right" Content="Install into the game" Click="OnInstall" IsEnabled="False" Margin="6,0,0,0"
+                    HorizontalAlignment="Right" ToolTip="Puts the repaired copy into the game. Remove on the Settings page brings the original file back. Only the server needs the copy." />
+        </DockPanel>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="230" MinWidth="150" />
+                <ColumnDefinition Width="5" />
+                <ColumnDefinition Width="*" MinWidth="300" />
+                <ColumnDefinition Width="5" />
+                <ColumnDefinition Width="300" MinWidth="180" />
+            </Grid.ColumnDefinitions>
+            <DockPanel>
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                    <TextBlock Text="Maps of" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <ComboBox x:Name="SourceBox" SelectionChanged="OnSource" />
+                </DockPanel>
+                <ListBox x:Name="MapList" SelectionChanged="OnMap" />
+            </DockPanel>
+            <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="Transparent" />
+            <Border Grid.Column="2" BorderBrush="{StaticResource Line}" BorderThickness="1">
+                <DockPanel>
+                    <Slider x:Name="HeightBar" DockPanel.Dock="Right" Orientation="Vertical" Margin="4" Minimum="0" Maximum="1" Value="1" ValueChanged="OnHeight"
+                            IsEnabled="False" ToolTip="Hides the floor above this height." AutomationProperties.Name="Height" />
+                    <Grid>
+                        <local:NavView x:Name="View" />
+                        <TextBlock x:Name="EmptyText" Style="{StaticResource Hint}" Text="Select a map." HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <TextBlock Style="{StaticResource Hint}" Margin="8,6" VerticalAlignment="Bottom" IsHitTestVisible="False"
+                                   Text="Click or drag: select floor. Ctrl and drag: remove from the selection. Right button: move. Wheel: zoom." />
+                    </Grid>
+                </DockPanel>
+            </Border>
+            <GridSplitter Grid.Column="3" HorizontalAlignment="Stretch" Background="Transparent" />
+            <TextBox x:Name="Report" Grid.Column="4" IsReadOnly="True" FontFamily="Consolas" FontSize="11" TextWrapping="Wrap" Tag="The report of the map appears here"
+                     VerticalContentAlignment="Stretch" VerticalScrollBarVisibility="Auto" />
+        </Grid>
+    </DockPanel>
+</UserControl>

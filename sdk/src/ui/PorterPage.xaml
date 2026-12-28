@@ -1,0 +1,40 @@
+<UserControl x:Class="BlrSdk.PorterPage" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:BlrSdk">
+    <DockPanel Margin="10">
+        <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}" Margin="0,0,0,8"
+                   Text="Copies finished game assets from one version to the other, with everything that they use. Materials keep their ids. The shaders go into the new package, and the shader caches of the game do not change." />
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <TextBlock Text="From" VerticalAlignment="Center" Margin="0,0,6,0" />
+            <ComboBox x:Name="SourceBox" MinWidth="80" SelectionChanged="OnSource" Margin="0,0,12,0" />
+            <TextBlock Text="Package" VerticalAlignment="Center" Margin="0,0,6,0" />
+            <ComboBox x:Name="PackageBox" MinWidth="250" Margin="0,0,12,0" SelectionChanged="OnPackage" IsTextSearchEnabled="True" />
+            <TextBox x:Name="FilterBox" Tag="Search all packages" TextChanged="OnFilter" />
+        </DockPanel>
+        <WrapPanel x:Name="ClassPanel" DockPanel.Dock="Top" Margin="0,0,0,8" />
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+            <Button x:Name="PortButton" Content="Port" Style="{StaticResource Primary}" Click="OnPort" ToolTip="Copies the checked assets into a new package for the other game." />
+            <TextBlock Text="to" VerticalAlignment="Center" Margin="4,0,6,0" />
+            <ComboBox x:Name="TargetBox" MinWidth="70" Margin="0,0,12,0" />
+            <TextBlock Text="Package name" VerticalAlignment="Center" Margin="0,0,6,0" />
+            <TextBox x:Name="NameBox" Width="190" Margin="0,0,12,0" TextChanged="OnName" ToolTip="Sets the name of the new package. The name comes from the first checked asset until you change it." />
+            <CheckBox x:Name="ShaderBox" Content="Include the shaders" IsChecked="True"
+                      ToolTip="Converts the shaders of both DirectX versions (SM3 and SM5) that the other game lacks. Without them the materials are grey." />
+            <Button x:Name="AnalyseButton" Content="Preview" Click="OnAnalyse" ToolTip="Shows what a port copies. It writes no files." />
+            <Button x:Name="InstallButton" DockPanel.Dock="Right" Content="Install into the game" Click="OnInstall" IsEnabled="False" Margin="6,0,0,0"
+                    ToolTip="Copies the files of the last port into the game folder." />
+            <Button x:Name="FolderButton" DockPanel.Dock="Right" Content="Open the folder" Click="OnFolder" IsEnabled="False" Margin="6,0,0,0" />
+            <TextBlock x:Name="CountText" Style="{StaticResource Hint}" VerticalAlignment="Center" />
+        </DockPanel>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="3*" MinWidth="300" />
+                <ColumnDefinition Width="5" />
+                <ColumnDefinition Width="2*" MinWidth="260" />
+            </Grid.ColumnDefinitions>
+            <local:ObjectTable x:Name="Table" />
+            <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="Transparent" />
+            <TextBox x:Name="Report" Grid.Column="2" IsReadOnly="True" FontFamily="Consolas" FontSize="11" TextWrapping="Wrap"
+                     Tag="The report of a port appears here" VerticalContentAlignment="Stretch" VerticalScrollBarVisibility="Auto" />
+        </Grid>
+    </DockPanel>
+</UserControl>
