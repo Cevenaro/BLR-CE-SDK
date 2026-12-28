@@ -351,12 +351,12 @@ def register(tool) -> None:
         """The files of the SDK in a game folder."""
         return ask("installed", {"target": target})
 
-    @tool()
+    @tool(destructive=True)
     def play_map(map_name: str, target: str, mode: str = "TDM", bots: int = 0) -> dict[str, Any]:
         """Install a baked map and open it in the game, in a window for the user."""
         return ask("play", {"map": map_name, "target": target, "mode": mode, "bots": bots})
 
-    @tool()
+    @tool(destructive=True)
     def test_map(map_name: str, target: str, mode: str = "TDM", seconds: int = 60, wait_s: int = 90) -> dict[str, Any]:
         """Load a baked map in the game on a hidden desktop and tell whether the game stays alive. It takes pictures where the game allows them."""
         return start(f"test {map_name} in {target}", "test", {"map": map_name, "target": target, "mode": mode, "seconds": seconds}, wait_s)

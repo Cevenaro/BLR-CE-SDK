@@ -209,6 +209,13 @@ def start_map(game: str, target: str, name: str, mode: str = 'TDM', hidden: bool
     return Game(exe_of(game, target), args, hidden)
 
 
+def remove_start_file(game: str):
+    """Removes the console commands that start_map wrote into the 1.40 game."""
+    path = os.path.join(game, 'Binaries', START_FILE)
+    if os.path.exists(path):
+        os.remove(path)
+
+
 def crash_files(game: str) -> set:
     folder = os.path.join(game, 'FoxGame', 'Logs')
     return {f for f in os.listdir(folder) if f.lower().endswith('.dmp')} if os.path.isdir(folder) else set()
@@ -245,6 +252,7 @@ def test_map(game: str, target: str, name: str, mode: str = 'TDM', seconds: int 
         levels = open_levels(g_.pid) if alive else []
     finally:
         g_.stop()
+        remove_start_file(game)
     word = name.lower()
     return {'alive': alive, 'map_loaded': word in map(str.lower, levels),
             'levels': [n for n in levels if n.lower() == word or n.lower().startswith(word + '_')], 'exit_code': None if alive else code, 'windows': titles, 'pictures': pics,

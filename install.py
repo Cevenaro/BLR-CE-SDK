@@ -1,4 +1,4 @@
-"""Patch your own copy of the Blacklight: Retribution Community Editor 1.26 and set up its MCP server.
+"""Patch your own copy of the Blacklight: Retribution Community Editor 1.26 and install the BLR SDK with its MCP server.
 
 Copy the "Blacklight Retribution Community Editor" folder from Steam into this folder, then run
 install.bat. Running it again is safe: finished steps are skipped.
@@ -13,12 +13,15 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
+import urllib.request
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 sys.path[:0] = [str(ROOT / "mcp"), str(ROOT / "patch"), str(ROOT / "tools")]
 
-from paths import EDITOR_EXE, EDITOR_ROOT, MAPS_DIR, refuse_reason  # noqa: E402
+from paths import EDITOR_EXE, EDITOR_ROOT, MAPS_DIR, SDK_HOME, refuse_reason  # noqa: E402
 
 QUIET_INI = {
     "[WelcomeScreen]": "bShowAtStartup=False",
@@ -97,6 +100,43 @@ def install_maps() -> list[str]:
     return added
 
 
+def sdk_zip(pack: dict, folder: Path) -> Path:
+    """The SDK pack: a file that is already in this folder, or a download. Its hash must match."""
+    name = pack["url"].rsplit("/", 1)[1]
+    path = ROOT / name
+    if not path.is_file():
+        path = folder / name
+        print("Downloading", pack["url"], flush=True)
+        try:
+            urllib.request.urlretrieve(pack["url"], path)
+        except OSError as ex:
+            raise SystemExit(f"The download failed: {ex}\nPut {name} into {ROOT} and run this again.") from None
+    if sha256(path.read_bytes()) != pack["sha256"]:
+        raise SystemExit(f"{path} is not the expected SDK pack; the SDK was not installed.")
+    return path
+
+
+def install_sdk(pack: dict) -> bool:
+    """Replaces the programs of the SDK. Its settings, bakes, ports and backups stay."""
+    marker = SDK_HOME / "installed-pack.txt"
+    if marker.is_file() and marker.read_text(encoding="utf-8").strip() == pack["sha256"]:
+        return False
+    with tempfile.TemporaryDirectory() as temp:
+        with zipfile.ZipFile(sdk_zip(pack, Path(temp))) as pack_file:
+            try:
+                marker.unlink(missing_ok=True)
+                for part in ("backend", "bin", "scripts"):
+                    if (SDK_HOME / part).is_dir():
+                        shutil.rmtree(SDK_HOME / part)
+                pack_file.extractall(EDITOR_ROOT)
+            except PermissionError:
+                raise SystemExit(
+                    "The SDK is in use. Close the editor and turn off the blr-ce MCP server, then run this again."
+                ) from None
+    marker.write_text(pack["sha256"] + "\n", encoding="utf-8")
+    return True
+
+
 def main() -> None:
     check_editor()
     exe = patched_exe(json.loads((ROOT / "patch" / "editor_exe.json").read_text(encoding="utf-8")))
@@ -114,6 +154,8 @@ def main() -> None:
     import missing_packages
 
     print("Missing packages:", ", ".join(missing_packages.build()) or "already there")
+    sdk = json.loads((ROOT / "patch" / "sdk.json").read_text(encoding="utf-8"))
+    print("BLR SDK:", f"{sdk['version']} installed" if install_sdk(sdk) else "already installed")
     print("Startup popups:", "turned off" if quiet_startup() else "already off")
     print("Maps:", ", ".join(install_maps()) or "already there")
     print(f"\nDone. Open {ROOT} as the project folder and enable the blr-ce MCP server.")

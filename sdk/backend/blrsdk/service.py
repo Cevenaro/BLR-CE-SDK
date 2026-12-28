@@ -339,7 +339,9 @@ class Service:
 
     def uninstall(self, target: str, contains: str = '') -> dict:
         """Removes the files that the SDK copied into the game folder."""
-        from . import bundle
+        from . import bundle, play
+        if not contains:
+            play.remove_start_file(self.settings.game(target))
         return bundle.uninstall(self.settings.game(target), contains)
 
     def installed(self, target: str) -> list:

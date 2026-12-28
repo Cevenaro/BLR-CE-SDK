@@ -15,7 +15,7 @@ from mcp.server.fastmcp.utilities.types import Image
 from mcp.types import ToolAnnotations
 
 from . import gui_ops as gui
-from . import runtime, tools
+from . import runtime, sdk, tools
 from .paths import EDITOR_EXE, EDITOR_ROOT, EDITOR_WIN64, MAPS_DIR, MCP_LOGS, ensure_dirs, is_under, require_allowed_write, require_editor_exe
 from .procs import copy_cook_procs, copy_editor_procs, copy_gui_procs, gui_log, list_watched, mark_started, started_by_us
 
@@ -230,7 +230,8 @@ def launch_editor(map_name: str = "", timeout_s: int = 90) -> dict[str, Any]:
         raise RuntimeError("a cook is running; wait for job_status before you open the editor")
     timeout_s = max(15, min(int(timeout_s), 300))
     log = MCP_LOGS / f"{_stamp()}-gui-launch.log"
-    args = [str(EDITOR_EXE), "-nosplash", "-nopause"]
+    # The loader starts the SDK only when the first argument is "editor".
+    args = [str(EDITOR_EXE), "editor", "-nosplash", "-nopause"]
     fmap = runtime.find_map(map_name) if map_name.strip() else None
     started = time.time()
     pid = runtime.spawn_editor_detached(runtime.editor_cmdline(args, log), str(EDITOR_WIN64))
@@ -249,6 +250,7 @@ def launch_editor(map_name: str = "", timeout_s: int = 90) -> dict[str, Any]:
     # Startup dialogs arrive a moment after the frame does.
     time.sleep(1.5)
     result: dict[str, Any] = {"launched": True, "dismissed": gui.dismiss_known_dialogs(pid)}
+    result["editor_has_sdk"] = bool(gui.wait_for(lambda: sdk.editor_has_sdk(pid), 20))
     if fmap:
         # The editor ignores a map name on its command line, so open it from the menu.
         result["open_map"] = open_map(str(fmap))
