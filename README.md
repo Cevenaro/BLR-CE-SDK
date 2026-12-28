@@ -31,4 +31,4 @@ The [SDK guide](sdk/README.md) covers the rest, including how to build the SDK f
 
 ## License
 
-The code is [MIT](LICENSE), except the `sdk` folder, which belongs to Sokiee and has no license yet. The maps and the editor are covered by the editor's own terms of use, see [NOTICE.txt](NOTICE.txt).
+The code is [MIT](LICENSE), including the BLR SDK by Sokiee. The maps and the editor are covered by the editor's own terms of use, see [NOTICE.txt](NOTICE.txt).
