@@ -79,7 +79,11 @@ def import_objects(s: Settings, sides: Sides, source: str, objects: list, progre
 def copy(start, objects: list, progress) -> tuple:
     """(the job from `start` with a copy of each [file, index], texts about the objects without a copy)"""
     job, failed, broken, t = start(), [], set(), time.time()
-    n = 0
+    # Sorted by package: the big packages of the editor load one time only.
+    # The package of the first object stays first, because its paths are short in a port.
+    name = {tuple(r): job.src.index.name(*r).lower() for r in objects}
+    first = name[tuple(objects[0])].split('.')[0] if objects else ''
+    objects, n = sorted(objects, key=lambda r: (name[tuple(r)].split('.')[0] != first, name[tuple(r)])), 0
     while n < len(objects):
         file, index = objects[n]
         n += 1
@@ -112,6 +116,7 @@ def _port_from(src: Side, dst: Side, other: Side | None, name: str, objects: lis
     port, failed = copy(lambda: AssetPort(src, dst, safe_name(name), other, progress), objects, progress)
     if not port.counts:
         raise AssetError('Nothing to copy. ' + ' '.join(failed[:3]))
+    port.sounds.fix(port.dst, port.root)
     materials = port.shader_state()
     if not shaders:
         port.keys = []
@@ -146,12 +151,13 @@ def _write(s: Settings, name: str, target: str, made: AssetPort, failed: list, m
     out = os.path.join(tree, 'DLC', 'PCConsole', name) if target == '1.40' else os.path.join(tree, 'CookedPCConsole')
     progress('Writing %s for %s' % (name, target))
     files = made.write(out)['files']
+    made.sounds.write(os.path.join(tree, 'CookedPCConsole'))
     result = _facts(made, failed, materials)
     return _pack(s, result, name, target, [f for f in files if f.endswith('.upk') and 'GuidCache' not in f], work, final, progress)
 
 
 def _pack(s: Settings, result: dict, name: str, target: str, packages: list, work: str, final: str, progress) -> dict:
-    checked = workflow.check_files(s, target, packages, os.path.dirname(packages[0]), progress)
+    checked = workflow.check_files(s, target, packages, [os.path.dirname(packages[0])], progress)
     entries = {os.path.relpath(os.path.join(r, f), work).replace('\\', '/'): os.path.join(r, f)
                for r, _, fs in os.walk(work) for f in fs}
     pack = os.path.join(work, '%s-%s.zip' % (name, target))

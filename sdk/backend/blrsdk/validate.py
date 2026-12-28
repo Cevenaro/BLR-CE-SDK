@@ -5,12 +5,13 @@ import collections
 import os
 import struct
 
-from texport import material, texture
+from texport import material, terrain, texture
 from texport.net140 import tag_start
 from texport.shadercache import Cache
 from texport.upk import Package
 
 BLOCK = {'PF_DXT1': 8, 'PF_DXT3': 16, 'PF_DXT5': 16, 'PF_BC5': 16}
+DIRECTX = {'SM3': 'DirectX 9', 'SM5': 'DirectX 11'}
 PIXEL = {'PF_A8R8G8B8': 4, 'PF_G8': 1, 'PF_V8U8': 2, 'PF_FloatRGBA': 8, 'PF_A1': 0}
 
 
@@ -67,7 +68,7 @@ def validate(path: str, env, tfc_dirs) -> dict:
                 key = (material.material_resource_id(p, e.data[end:]), (), (), (), ())
             if not key:
                 continue
-            count['shader maps needed'] += 1
+            count['materials with shaders'] += 1
             found = None
             for sm in ('SM3', 'SM5'):
                 cache = next((o[sm] for o in own if sm in o and o[sm].find(key)), None)
@@ -75,10 +76,10 @@ def validate(path: str, env, tfc_dirs) -> dict:
                 cache = cache or caches[sm]
                 shaders = cache.find(key)
                 if shaders:
-                    count['%s in the %s' % (sm, 'package' if inside else 'game')] += 1
+                    count['%s shaders from the %s' % (DIRECTX[sm], 'package' if inside else 'game')] += 1
                     found = cache, shaders
                 else:
-                    bad.append('%s %s: no %s shader map' % (cls, where, sm))
+                    bad.append('%s %s: no %s shaders' % (cls, where, DIRECTX[sm]))
             values = material.texture_params(p, props) if found else {}
             if not all(values.values()):
                 used = set(found[0].texture_slots(found[1]).values()) & set(values)
@@ -87,18 +88,18 @@ def validate(path: str, env, tfc_dirs) -> dict:
                     bad.append('%s %s: no texture for %s' % (cls, where, ', '.join(sorted(used))))
         elif cls == 'Terrain':
             try:
-                ids = material.terrain_ids(p, i, e, end)
+                ids = [r.id for r in terrain.resources(p, i, e, end)]
             except (ValueError, struct.error) as ex:
                 bad.append('Terrain %s: %s' % (where, ex))
                 continue
             for rid in ids:
-                count['shader maps needed'] += 1
+                count['materials with shaders'] += 1
                 for sm in ('SM3', 'SM5'):
                     inside = any(sm in o and rid in o[sm].by_base for o in own)
                     if inside or rid in caches[sm].by_base:
-                        count['%s in the %s' % (sm, 'package' if inside else 'game')] += 1
+                        count['%s shaders from the %s' % (DIRECTX[sm], 'package' if inside else 'game')] += 1
                     else:
-                        bad.append('Terrain %s: no %s shader map %s' % (where, sm, rid[:8]))
+                        bad.append('Terrain %s: no %s shaders for %s' % (where, DIRECTX[sm], rid[:8]))
         elif 'Texture2D' in cls and cls != 'Texture2DDynamic':
             try:
                 t = texture.parse(p, e)

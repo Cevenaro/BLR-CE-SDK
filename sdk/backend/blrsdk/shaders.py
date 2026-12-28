@@ -6,7 +6,7 @@ import os
 import shutil
 import uuid
 
-from texport import material, port
+from texport import material, port, terrain
 from texport.net140 import tag_start
 from texport.objport import GraphPort
 from texport.shadercache import value_key
@@ -36,7 +36,7 @@ def needed(p: Package) -> dict:
             continue
         end = p.props(e.data, tag_start(p, e.data))[1]
         if cls == 'Terrain':
-            keys = [(rid, (), (), (), ()) for rid in material.terrain_ids(p, i, e, end)]
+            keys = [(rid, (), (), (), ()) for rid in [r.id for r in terrain.resources(p, i, e, end)]]
         elif cls in MATERIALS:
             keys = [(material.material_resource_id(p, e.data[end:]), (), (), (), ())]
         else:

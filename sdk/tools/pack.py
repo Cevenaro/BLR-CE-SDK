@@ -1,6 +1,6 @@
 """Builds every part of the SDK and packs them for the folder of the community editor.
 
-    python tools/pack.py --editor <folder of the community editor> [--version 1.0.1] [--only zip]
+    python tools/pack.py --editor <folder of the community editor> [--version 1.1.1] [--only zip]
 
 Needs the packages of backend/requirements.txt, PyInstaller, the .NET SDK and the C++ tools of Visual Studio."""
 import argparse
@@ -16,6 +16,9 @@ from importlib import metadata
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILD, DIST = os.path.join(ROOT, 'build'), os.path.join(ROOT, 'dist')
 SKIP = ('.pdb', '.xml')
+# Packages that assets of the Steam release use, but that the release does not have.
+CONTENT = ('Environment/HeavyMetal_Opt.upk', 'Environment/HeloDeck_Optimization_2.upk', 'Environment/Shelter_Optimization.upk',
+           'Materials/test_ppetransition.upk')
 
 
 def run(*cmd, cwd=ROOT):
@@ -79,12 +82,13 @@ def licenses():
     if empty:
         sys.exit('No license text for %s' % ', '.join(empty))
     with open(os.path.join(BUILD, 'LICENSES.txt'), 'w', encoding='utf-8', newline='\n') as f:
+        f.write('BLR SDK\n=======\n\n%s\n\n' % open(os.path.join(ROOT, 'LICENSE'), encoding='utf-8').read().strip())
         f.write('The BLR SDK contains these libraries. The System.* files of SDK/scripts are part of .NET, MIT license, Microsoft.\n')
         for n, t in parts:
             f.write('\n%s\n%s\n\n%s\n' % (n, '=' * len(n), t.strip()))
 
 
-def files() -> dict:
+def files(editor: str) -> dict:
     """{path in the editor folder: file}"""
     out = {'Binaries/Win64/DINPUT8.dll': os.path.join(BUILD, 'loader', 'DINPUT8.dll'),
            'SDK/bin/BlrSdk.dll': os.path.join(BUILD, 'ui', 'BlrSdk.dll'),
@@ -97,14 +101,20 @@ def files() -> dict:
                 rel = os.path.relpath(os.path.join(d, n), base).replace(os.sep, '/')
                 if not n.endswith(SKIP) and not (folder == 'launcher' and n == 'BlrSdk.dll'):
                     out['%s/%s' % (target, rel)] = os.path.join(d, n)
+    for f in CONTENT:
+        name = 'FoxGame/Content/Packages/' + f
+        if os.path.isfile(os.path.join(editor, name)):
+            out[name] = os.path.join(editor, name)
+        else:
+            print('The editor has no', name)
     return out
 
 
-def pack(version: str) -> str:
+def pack(editor: str, version: str) -> str:
     os.makedirs(DIST, exist_ok=True)
     path = os.path.join(DIST, 'BLR-SDK-%s.zip' % version)
     with zipfile.ZipFile(path + '.new', 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
-        for name, f in sorted(files().items()):
+        for name, f in sorted(files(editor).items()):
             z.write(f, name)
     os.replace(path + '.new', path)
     return path
@@ -113,7 +123,7 @@ def pack(version: str) -> str:
 if __name__ == '__main__':
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument('--editor', default=os.path.join(os.path.dirname(ROOT), 'Blacklight Retribution Community Editor'))
-    a.add_argument('--version', default='1.0.1')
+    a.add_argument('--version', default='1.1.1')
     a.add_argument('--only', choices=('programs', 'service', 'zip'))
     o = a.parse_args()
     if o.only in (None, 'programs'):
@@ -121,5 +131,5 @@ if __name__ == '__main__':
     if o.only in (None, 'service'):
         service()
     licenses()
-    p = pack(o.version)
+    p = pack(o.editor, o.version)
     print(p, '%.1f MB' % (os.path.getsize(p) / 1e6))

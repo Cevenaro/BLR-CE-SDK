@@ -1,0 +1,44 @@
+<UserControl x:Class="BlrSdk.ModsPage" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid Margin="10">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="3*" MinWidth="420" />
+            <ColumnDefinition Width="5" />
+            <ColumnDefinition Width="2*" MinWidth="300" />
+        </Grid.ColumnDefinitions>
+        <DockPanel>
+            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                <Button DockPanel.Dock="Right" Content="Refresh" Click="OnRefresh" Margin="6,0,0,0" />
+                <TextBlock Text="Mods in" VerticalAlignment="Center" Margin="0,0,6,0" />
+                <ComboBox x:Name="GameBox" Width="120" SelectionChanged="OnGame" Margin="0,0,10,0" AutomationProperties.Name="Mods in" />
+                <TextBlock Text="Packages that are not part of the released game." Style="{StaticResource Hint}" VerticalAlignment="Center" />
+            </DockPanel>
+            <ListView x:Name="List" SelectionMode="Extended" SelectionChanged="OnSelect" MouseDoubleClick="OnCheck" AutomationProperties.Name="Mods">
+                <ListView.View>
+                    <GridView>
+                        <GridViewColumn Header="Mod" Width="250" DisplayMemberBinding="{Binding Name}" />
+                        <GridViewColumn Header="Packages" Width="70" DisplayMemberBinding="{Binding Packages}" />
+                        <GridViewColumn Header="Size" Width="80" DisplayMemberBinding="{Binding Size}" />
+                        <GridViewColumn Header="From the SDK" Width="90" DisplayMemberBinding="{Binding Sdk}" />
+                        <GridViewColumn Header="Check" Width="170" DisplayMemberBinding="{Binding State}" />
+                    </GridView>
+                </ListView.View>
+            </ListView>
+        </DockPanel>
+        <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="Transparent" />
+        <DockPanel Grid.Column="2" Margin="8,0,0,0">
+            <TextBlock x:Name="ModTitle" DockPanel.Dock="Top" Style="{StaticResource Title}" Text="Select a mod" />
+            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
+                <Button x:Name="CheckButton" Content="Check" Style="{StaticResource Primary}" Click="OnCheck" Margin="0,3,6,3" />
+                <Button x:Name="FolderButton" Content="Open folder" Click="OnFolder" Margin="0,3,6,3" />
+                <Button x:Name="RemoveButton" Content="Remove" Click="OnRemove" Margin="0,3,6,3"
+                        ToolTip="Deletes the files that the SDK copied into the game. Works for mods from the SDK only." />
+            </StackPanel>
+            <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}" Margin="0,8,0,0" TextWrapping="Wrap"
+                       Text="The check reads every texture, looks for the DirectX 9 and DirectX 11 shaders of every material, and looks for objects that no file of the game has. It does not change a file." />
+            <TextBlock DockPanel.Dock="Top" Style="{StaticResource Title}" Text="Report" Margin="0,12,0,4" />
+            <TextBox x:Name="Report" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Consolas" FontSize="11"
+                     VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" />
+        </DockPanel>
+    </Grid>
+</UserControl>

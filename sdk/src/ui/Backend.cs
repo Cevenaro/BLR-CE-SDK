@@ -157,6 +157,14 @@ namespace BlrSdk
 
         private volatile bool stopped;
 
+        /// <summary>Lets the process end after its last answer. A game that it started stays open.</summary>
+        public void Finish()
+        {
+            Process p = process;
+            if (p != null && !p.HasExited)
+                p.StandardInput.Close();
+        }
+
         /// <summary>Ends the process and every program that it started.</summary>
         public void Dispose()
         {

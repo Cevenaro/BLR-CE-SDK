@@ -20,7 +20,7 @@ def maps(editor: str) -> list:
     """Every map of the editor with its sublevels."""
     out = []
     for root, dirs, files in os.walk(build.editor_paths(editor)['maps']):
-        dirs.sort()
+        dirs[:] = sorted(d for d in dirs if d.lower() != 'autosaves')
         own = sorted((f for f in files if f.lower().endswith('.fmap')), key=lambda f: (len(f), f.lower()))
         stems = {os.path.splitext(f)[0].lower() for f in own}
         for f in own:
@@ -29,7 +29,7 @@ def maps(editor: str) -> list:
             if any('_'.join(parts[:k]) in stems for k in range(1, len(parts))):
                 continue        # a sublevel
             subs = [os.path.splitext(x)[0] for x in own if x.lower().startswith(stem.lower() + '_')]
-            out.append({'name': stem, 'file': os.path.join(root, f), 'sublevels': subs,
+            out.append({'name': stem, 'file': os.path.join(root, f), 'sublevels': subs, 'modes': {t: bundle.modes_of(stem, subs, t) for t in TARGETS},
                         'time': max(os.path.getmtime(os.path.join(root, x + '.fmap')) for x in [stem] + subs)})
     return sorted(out, key=lambda m: m['name'].lower())
 
@@ -61,9 +61,9 @@ def tfc_folders(s: Settings, target: str, *own) -> list:
     return out
 
 
-def check_files(s: Settings, target: str, files, folder: str, progress=print) -> dict:
+def check_files(s: Settings, target: str, files, folders: list, progress=print) -> dict:
     """Validates written packages against the shader caches and texture caches of the game."""
-    env, dirs = environment(s, target, progress), tfc_folders(s, target, folder)
+    env, dirs = environment(s, target, progress), tfc_folders(s, target, *folders)
     counts, problems = collections.Counter(), []
     for f in files:
         progress('Checking %s' % os.path.basename(f))
@@ -103,11 +103,13 @@ def _finish(s, cfg, cooked, name, target, friendly, version, banner, progress) -
     shutil.rmtree(work, ignore_errors=True)
     raw = os.path.join(work, 'packages')
     made = build.convert(cfg, cooked['files'], name, target, raw, progress, cooked['ready'])
-    packages = [f for f in made['files'].values() if not f.endswith('.tfc')]
-    checked = check_files(s, target, packages, raw, progress)
-    problems = checked['problems'] + ['%s: the largest mip is missing' % m for m in made['lost_mips']] + [
+    packages = [f for f in made['files'].values() if not f.endswith(('.tfc', '.bnk'))]
+    checked = check_files(s, target, packages, [raw], progress)
+    problems = made['left_out'] + checked['problems'] + ['%s: the largest mip is missing' % m for m in made['lost_mips']] + [
         'The object %s is in no file of the game' % u for u in made['unresolved']]
-    hints = navigation.hints(packages)
+    hints = navigation.hints(packages) + made['hints']
+    if target == '3.02' and name.lower() in build.BLOCKED_302:
+        hints.insert(0, '3.02 skips the map name %s in the playlist of a server. Save the map under another name for a server with a playlist.' % name)
     progress('Packing %s for %s' % (name, target))
     if target == '1.40':
         packed = bundle.bundle_140(name, made['files'], work, friendly=friendly, banner=banner or None, version=version)
@@ -147,14 +149,29 @@ def install(s: Settings, name: str, target: str) -> dict:
     return bundle.install(b['tree'], game)
 
 
-def play_map(s: Settings, name: str, target: str, mode: str = 'TDM', bots: int = 0, width: int = 1280, height: int = 720) -> dict:
+def play_mode(s: Settings, name: str, target: str, mode: str) -> str:
+    """Checks the mode against the sublevels of the last bake. Without a mode, it is TDM or the first mode of the map."""
+    b = last_build(s, name, target)
+    if not b:
+        raise build.BuildError('Bake %s for %s first.' % (name, target))
+    stems = [os.path.splitext(f)[0] for _, _, files in os.walk(b['tree']) for f in files if f.lower().endswith(('.fmap', '.upk'))]
+    modes = bundle.modes_of(name, stems, target)
+    if mode and mode not in modes:
+        raise build.BuildError('The map %s has no %s in Blacklight %s. Its modes: %s.' % (name, mode, target, ', '.join(modes)))
+    return mode or ('TDM' if 'TDM' in modes else modes[0])
+
+
+def play_map(s: Settings, name: str, target: str, mode: str = '', bots: int = 0, width: int = 1280, height: int = 720) -> dict:
+    mode = play_mode(s, name, target, mode)
     r = install(s, name, target)
     g = play.start_map(s.game(target), target, name, mode, width=width, height=height, bots=bots)
-    return dict(r, pid=g.pid, map=name, target=target)
+    g.keep_server()
+    return dict(r, pid=g.pid, map=name, target=target, mode=mode)
 
 
-def test_map(s: Settings, name: str, target: str, mode: str = 'TDM', seconds: int = 60, progress=print) -> dict:
+def test_map(s: Settings, name: str, target: str, mode: str = '', seconds: int = 60, progress=print) -> dict:
     """Loads the baked map in the game on a hidden desktop, with pictures."""
+    mode = play_mode(s, name, target, mode)
     install(s, name, target)
     shots = os.path.join(folder_of(s, name, target), 'test')
     # DirectX 9 of the 3.02 game has no floating point targets on a hidden desktop.

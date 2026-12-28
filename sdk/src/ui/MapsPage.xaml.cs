@@ -43,7 +43,6 @@ namespace BlrSdk
             SourceBox.ItemsSource = new[] { EditorMaps }.Concat(Paths.Targets.Select(t => "Blacklight " + t)).ToArray();
             SourceBox.SelectedIndex = 0;
             OpenMap.IsEnabled = ContentLink.IsInEditor;
-            Mode.ItemsSource = new[] { "TDM", "DM", "KC", "LTS", "LMS", "CP", "TKOTH", "CTF", "SND", "EOTS", "PL" };
             Actions.IsEnabled = false;
         }
 
@@ -203,7 +202,7 @@ namespace BlrSdk
             return InEditor(() =>
             {
                 if (!EditorProgram.SaveChanges())
-                    throw new OperationCanceledException("The editor keeps the open level.");
+                    throw new InvalidOperationException("The editor keeps the open level.");
                 EditorProgram.OpenLevel(file);
                 return "The editor has the level " + Path.GetFileNameWithoutExtension(file) + " open.";
             });
@@ -212,14 +211,20 @@ namespace BlrSdk
         private async Task Make(GameRow row, bool again)
         {
             string source = Source;
-            if (!await InEditor(() => EditorProgram.SaveChanges() ? "The editor is ready." : throw new OperationCanceledException("The editor keeps the open level.")))
+            if (!await InEditor(() => EditorProgram.SaveChanges() ? "The editor is ready." : throw new InvalidOperationException("The editor keeps the open level.")))
                 return;
             object level = await window.Run("Converting " + row.Name + " of Blacklight " + source, "open_level",
                 Args.Of("source", source, "name", row.Name, "replace", again));
             if (level == null)
                 return;
             window.Log("The editor makes the levels. It does not answer for up to a minute.");
-            await InEditor(() => LevelMaker.Make(level.Items("levels").ToArray(), level.Text("template"), level.Items("files").Select(Convert.ToString)));
+            object[] levels = level.Items("levels").ToArray();
+            if (await InEditor(() => LevelMaker.Make(levels, level.Text("template"), level.Items("files").Select(Convert.ToString))))
+            {
+                object kismet = await window.Run("Adding the Kismet of " + row.Name, "add_kismet", Args.Of("source", source, "name", row.Name));
+                if (kismet != null)
+                    await InEditor(() => LevelMaker.Open(levels));
+            }
             await LoadGames(row.Name);
         }
 
@@ -251,6 +256,29 @@ namespace BlrSdk
             }
         }
 
+        private static string[] Modes(Row row, string target)
+        {
+            return row == null ? new string[0] : row.Data.Get("modes").Items(target).Select(Convert.ToString).ToArray();
+        }
+
+        private void ShowModes(Row row)
+        {
+            string last = Mode.SelectedItem as string ?? "TDM";
+            string[] modes = Paths.Targets.SelectMany(t => Modes(row, t)).Distinct().ToArray();
+            Mode.ItemsSource = modes;
+            Mode.SelectedItem = modes.Contains(last) ? last : modes.Contains("TDM") ? "TDM" : modes.FirstOrDefault();
+            ModeNote.Text = "One bake contains all modes of the map. The play mode sets only what \"Play\" starts." + Environment.NewLine +
+                string.Join(Environment.NewLine, Paths.Targets.Select(t => "Modes in " + t + ": " + string.Join(", ", Modes(row, t))));
+        }
+
+        private void OnMode(object sender, SelectionChangedEventArgs e)
+        {
+            var row = List.SelectedItem as Row;
+            string mode = Mode.SelectedItem as string;
+            Play140.IsEnabled = Paths.HasGame("1.40") && Modes(row, "1.40").Contains(mode);
+            Play302.IsEnabled = Paths.HasGame("3.02") && Modes(row, "3.02").Contains(mode);
+        }
+
         private static string State(object map, string target)
         {
             object b = map.Get("builds").Get(target);
@@ -270,6 +298,7 @@ namespace BlrSdk
             if (row == null)
                 return;
             MapTitle.Text = row.Name;
+            ShowModes(row);
             var text = new StringBuilder();
             foreach (string t in Paths.Targets.Where(t => row.Data.Get("builds").Get(t) != null))
             {

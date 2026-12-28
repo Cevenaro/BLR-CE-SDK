@@ -11,22 +11,30 @@ import uuid
 from texport import port, texture
 from texport.mapport import MapConverter
 from texport.net140 import Net140, tag_start
+from texport.sound import Sounds
 from texport.upk import V140, V302, Package
 
 from . import cooker
+from .settings import COOKED
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(os.path.dirname(HERE), 'texport')
 MODES = {
-    # sublevel suffix: (stream list in the map info, 1.40 modes, 3.02 playlist modes)
-    'spawns': (('DM', 'TDM'), ('DM', 'TDM', 'CTDM', 'KC', 'LTS', 'LMS'), ('TDM', 'DM', 'KC', 'LTS', 'LMS')),
+    # sublevel suffix: (stream list in the map info, 1.40 modes, 3.02 modes)
+    'spawns': (('DM', 'TDM'), ('DM', 'TDM', 'CTDM', 'KC', 'LTS', 'LMS'), ('TDM', 'DM', 'KC', 'LTS')),
+    'lms': ((), (), ('LMS',)),
     'domination': (('Dom',), ('CP',), ('CP',)),
     'tkoth': (('KOTH',), ('TKOTH',), ('TKOTH',)),
     'ctf': (('CTF',), ('CTF',), ('CTF',)),
     'snd': (('SND',), ('S+D',), ('SND',)),
-    'netwar': (('EOTS',), ('EOTS',), ('EOTS',)),
-    'pl': (('PL',), ('PL',), ('PL',)),
+    # 3.02 has these two switched off, and a server with a new map ends in them.
+    'netwar': (('EOTS',), ('EOTS',), ()),
+    'pl': (('PL',), ('PL',), ()),
 }
+# 3.02 rejects a playlist with an unknown mode. These modes have another name there than their game class.
+PLAYLIST_NAMES = {'CP': 'DOM', 'TKOTH': 'KOTH'}
+# 3.02 skips a playlist entry with one of these maps.
+BLOCKED_302 = {'alley', 'comp_heavymetal', 'comp_nuken', 'comp_piledriver', 'comp_vortex', 'dropzone', 'dropzone2', 'nuken', 'offshore', 'slumlord'}
 BASE = ('pathing', 'audio')
 COOKED_FLAG = 8
 HIDDEN = '.blrsdk-hidden'
@@ -168,12 +176,14 @@ def convert(cfg: dict, files: dict, name: str, target: str, out: str, progress=p
     conv.owner, conv.build = name, uuid.uuid4().hex
     os.makedirs(out, exist_ok=True)
     ext = '.upk' if target == '1.40' else '.fmap'
+    sounds = Sounds(target, os.path.join(cfg['live140'], COOKED) if cfg['live140'] else '', cfg['cooked302'], name, progress)
     made = {}
     for stem, path in files.items():
         progress('%s: converting for %s' % (stem, target))
         # A new build gets a new package GUID, so a server refuses a player who has another build of the map.
         dst = conv.convert(path, '.%s.%s' % (target, conv.build))
         conv.add_shader_caches(dst, conv.keys, stem)
+        sounds.fix(dst, stem)
         f = os.path.join(out, stem + ext)
         dst.save(f, True)
         check(f)
@@ -188,5 +198,6 @@ def convert(cfg: dict, files: dict, name: str, target: str, out: str, progress=p
     if tfc.buf:
         made[tfc.name] = os.path.join(out, tfc.name + '.tfc')
         tfc.save(made[tfc.name])
-    return {'files': made, 'report': conv.report, 'details': conv.details, 'unresolved': ['%s %s' % (k[1], k[2]) for k in conv.unresolved],
-            'unknown_packages': sorted(conv.unknown_packages), 'lost_mips': sorted(conv.lost_mips)}
+    made.update(sounds.write(out))
+    return {'files': made, 'report': conv.report + sounds.report, 'hints': sounds.hints(), 'details': conv.details, 'unresolved': ['%s %s' % (k[1], k[2]) for k in conv.unresolved],
+            'unknown_packages': sorted(conv.unknown_packages), 'lost_mips': sorted(conv.lost_mips), 'left_out': conv.left_out}

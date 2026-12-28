@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import functools
 import re
+import shutil
+import tempfile
 import threading
 import time
 from datetime import datetime
@@ -230,7 +232,6 @@ def launch_editor(map_name: str = "", timeout_s: int = 90) -> dict[str, Any]:
         raise RuntimeError("a cook is running; wait for job_status before you open the editor")
     timeout_s = max(15, min(int(timeout_s), 300))
     log = MCP_LOGS / f"{_stamp()}-gui-launch.log"
-    # The loader starts the SDK only when the first argument is "editor".
     args = [str(EDITOR_EXE), "editor", "-nosplash", "-nopause"]
     fmap = runtime.find_map(map_name) if map_name.strip() else None
     started = time.time()
@@ -384,7 +385,20 @@ def import_t3d(path: str) -> dict[str, Any]:
     src = Path(path)
     if not src.is_file():
         raise FileNotFoundError(src)
-    return _console(_require_gui(), f'MAP IMPORTADD FILE="{src.resolve()}"', timeout_s=60)
+    proc = _require_gui()
+    raw = src.read_bytes()
+    text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8", "replace").lstrip("\ufeff")
+    level = gui.current_map_from_title(gui.editor_title(proc["pid"])) or "Untitled"
+    # The editor renames the open level to the first Name= of the text.
+    text, found = re.subn(r"^\s*Begin Map\b[^\r\n]*", lambda _: f"Begin Map Name={level}", text, count=1, flags=re.I)
+    if not found:
+        raise ValueError("a .t3d file with a level starts with the line Begin Map")
+    copy = Path(tempfile.mkdtemp(prefix="blrsdk-")) / src.name
+    try:
+        copy.write_bytes(text.encode("utf-16"))
+        return _console(proc, f'MAP IMPORTADD FILE="{copy}"', timeout_s=60)
+    finally:
+        shutil.rmtree(copy.parent, ignore_errors=True)
 
 
 @tool(destructive=True, gui_lock=True)

@@ -81,23 +81,33 @@ namespace BlrSdk
             return asset;
         }
 
-        /// <summary>Offers to save the changed packages of the selected assets. False when the user stops.</summary>
-        public static bool SaveFirst(AssetView view, string[] assets)
+        /// <summary>Offers to save the changed packages of the selected assets, then calls `then`.</summary>
+        public static void SaveFirst(AssetView view, string[] assets, Action then)
         {
             MainControl browser = Browser();
             Func<string[]> changed = () => assets.Select(PackageOf).Distinct(StringComparer.OrdinalIgnoreCase)
                 .Where(p => (browser.MySourcesPanel.Model.FindPackage(p) as Package)?.IsModified == true).ToArray();
             string[] now = changed();
             if (now.Length == 0)
-                return true;
+            {
+                then();
+                return;
+            }
             if (MessageBox.Show("An export reads the saved packages. Save " + string.Join(", ", now) + " now?", "BLR SDK", MessageBoxButton.OKCancel) != MessageBoxResult.OK)
-                return false;
+                return;
             // The Content Browser connects the command only while its menu is open.
             var save = new CommandBinding(PackageCommands.SaveAsset, (s, e) => browser.Backend.ExecuteAssetCommand(s, e));
             view.CommandBindings.Add(save);
             PackageCommands.SaveAsset.Execute(null, view);
             view.CommandBindings.Remove(save);
-            return changed().Length == 0;
+            // The Content Browser clears its mark of a changed package some frames after the save.
+            After(30, () => changed().Length == 0, saved =>
+            {
+                if (saved)
+                    then();
+                else
+                    MessageBox.Show("The editor did not save " + string.Join(", ", changed()) + ".", "BLR SDK");
+            });
         }
 
         private static string PackageOf(string asset)
@@ -141,7 +151,6 @@ namespace BlrSdk
             if (browser == null)
                 return "Open the Content Browser to see the packages " + string.Join(", ", packages) + ".";
             string[] failed = packages.Where(p => !browser.Backend.FullyLoadPackage(p)).ToArray();
-            browser.Backend.UpdateSourcesList(false);
             Select(browser, packages, assets);
             return failed.Length > 0 ? "The editor cannot load " + string.Join(", ", failed) + "."
                 : "The Content Browser shows " + string.Join(", ", packages) + ".";
@@ -150,6 +159,7 @@ namespace BlrSdk
         // The editor adds new packages to the tree some frames after UpdateSourcesList.
         private static void Select(MainControl browser, string[] packages, string[] assets, Action done = null)
         {
+            browser.Backend.UpdateSourcesList(false);
             Func<List<ObjectContainerNode>> nodes = () => packages.Select(p => browser.MySourcesPanel.Model.FindPackage(p)).Where(n => n != null).ToList();
             After(50, () => nodes().Count == packages.Length, all =>
             {

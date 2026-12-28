@@ -10,6 +10,7 @@ import time
 from texport.types import Types
 
 from . import build, leveltext, transfer
+from .kismet import Kismet
 from .assets import AssetError, EditorImport, Side
 from .objects import outermost, stem_of
 from .settings import Settings
@@ -117,6 +118,8 @@ def open_level(s: Settings, sides: transfer.Sides, source: str, name: str, repla
     for f in found['files']:
         progress('Reading ' + stem_of(f))
         leveltext.LevelText(side, f, assets.want, types).write()
+        for p, r in Kismet(side, f, types).assets().values():
+            assets.want(p, r)
     progress('Copying the assets that the editor does not have')
     job, failed = transfer.copy(lambda: EditorImport(side, editor, os.path.join(s.home, transfer.RECORD), other, progress),
                                 list(assets.rows.values()), progress)
@@ -127,11 +130,12 @@ def open_level(s: Settings, sides: transfer.Sides, source: str, name: str, repla
     assets.names, assets.missing = job.where, collections.Counter()
     texts = os.path.join(s.home, FOLDER, new)
     shutil.rmtree(texts, ignore_errors=True)
-    os.makedirs(texts)
+    os.makedirs(texts, exist_ok=True)
     os.makedirs(maps, exist_ok=True)
     _keep(maps, new, os.path.join(s.home, 'backup'))
     template = os.path.join(texts, 'BlrSdkBlank.fmap')
-    shutil.copyfile(transfer.BLANK, template)
+    if not os.path.exists(template):         # the editor can hold the file of the last time open
+        shutil.copyfile(transfer.BLANK, template)
     levels, count, lost = [], collections.Counter(), collections.Counter()
     for f in found['files']:
         level = level_name(new, found['name'], stem_of(f))
@@ -141,7 +145,8 @@ def open_level(s: Settings, sides: transfer.Sides, source: str, name: str, repla
         t3d, fmap = os.path.join(texts, level + '.t3d'), os.path.join(maps, level + '.fmap')
         with open(t3d, 'w', encoding='utf-16', newline='') as h:
             h.write(text.write(package))
-        levels.append({'name': level, 'package': package, 'text': t3d, 'world': text.world, 'file': fmap, 'actors': sum(n for c, n in text.count.items() if ' ' not in c)})
+        kismet = {path: _named(p, r, assets.give(p, r)) for path, (p, r) in Kismet(side, f, types).assets().items()}
+        levels.append({'name': level, 'source': f, 'kismet': {k: v for k, v in kismet.items() if v}, 'package': package, 'text': t3d, 'world': text.world, 'file': fmap, 'actors': sum(n for c, n in text.count.items() if ' ' not in c)})
         count.update(text.count)
         lost.update(text.lost)
     result = {'name': new, 'source': source, 'map': found['name'], 'levels': levels, 'template': template, 'actors': dict(count.most_common()),
@@ -150,6 +155,26 @@ def open_level(s: Settings, sides: transfer.Sides, source: str, name: str, repla
     with open(os.path.join(texts, RESULT), 'w', encoding='utf-8') as h:
         json.dump(result, h, indent=1)
     return result
+
+
+def _named(p, r: int, text: str) -> list:
+    """[class package, class, path] of the text of an asset in the editor"""
+    return [*p.class_package_of(r), text.split("'")[1].replace(':', '.')] if text else []
+
+
+def add_kismet(s: Settings, sides: transfer.Sides, source: str, name: str, progress=print) -> dict:
+    """Puts the Kismet of the game map into the levels that the editor saved after open_level."""
+    side, result, types = sides.get(source, progress), opened(s, source, name), Types()
+    if 'levels' not in result:
+        raise LevelError('The editor has no levels of the map %s yet.' % name)
+    count, lost = collections.Counter(), collections.Counter()
+    for level in result['levels']:
+        progress('Adding the Kismet of ' + level['name'])
+        k = Kismet(side, level['source'], types)
+        k.add(level['file'], level['kismet'])
+        count.update(k.count)
+        lost.update(k.lost)
+    return {'objects': sum(count.values()), 'classes': dict(count.most_common()), 'report': _times(lost)}
 
 
 def opened(s: Settings, source: str, name: str) -> dict:
@@ -161,9 +186,12 @@ def opened(s: Settings, source: str, name: str) -> dict:
 
 
 def _report(count, lost, missing, failed) -> list:
-    out = ['A finished map has no Kismet source, no prefab links and no single brushes. The level geometry is one brush.'] if count['Brush'] else [
-        'A finished map has no Kismet source and no prefab links.']
+    out = ['A finished map has no prefab links and no single brushes. The level geometry is one brush.'] if count['Brush'] else [
+        'A finished map has no prefab links.']
+    out.append('The Kismet has all its nodes and links. A finished map has no node positions, so the SDK places the nodes and leaves out the comment boxes.')
     out.append('The new level has no baked light and no navigation mesh. Before a bake, build the lighting, and build the AI paths for bots.')
-    for d in (lost, missing):
-        out += ['%s (%d times)' % (k, n) if n > 1 else k for k, n in d.most_common()]
-    return out + failed
+    return out + _times(lost) + _times(missing) + failed
+
+
+def _times(rows) -> list:
+    return ['%s (%d times)' % (k, n) if n > 1 else k for k, n in rows.most_common()]

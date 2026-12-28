@@ -318,6 +318,10 @@ class Service:
         the editor does not have. The editor window makes the levels from the texts."""
         return levels.open_level(self.settings, self._sides, source, name, replace, self.progress)
 
+    def add_kismet(self, source: str, name: str) -> dict:
+        """Puts the Kismet of the game map into the levels, after the editor saved them and before it opens them again."""
+        return levels.add_kismet(self.settings, self._sides, source, name, self.progress)
+
     def opened_level(self, source: str, name: str) -> dict:
         """The result of the last open_level for a map."""
         return levels.opened(self.settings, source, name)
@@ -348,11 +352,26 @@ class Service:
         """The files of the SDK in the game folder."""
         return workflow.installed(self.settings, target)
 
-    def play(self, map: str, target: str, mode: str = 'TDM', bots: int = 0) -> dict:
+    def mods(self, target: str) -> list:
+        """The packages in the game folder that are not part of the released game, for each mod, with conflicts."""
+        from . import modcheck
+        return modcheck.overview(self.settings, self._sides.get(target, self.progress), self.progress)
+
+    def check_mod(self, target: str, name: str) -> dict:
+        """Reads every texture of a mod, and looks for the shaders and the objects that the mod uses."""
+        from . import modcheck
+        return modcheck.check(self.settings, self._sides.get(target, self.progress), name, self.progress)
+
+    def remove_mods(self, target: str, names: list) -> dict:
+        """Removes mods that the SDK copied into the game folder."""
+        from . import modcheck
+        return modcheck.remove(self.settings, self._sides.get(target, self.progress), names)
+
+    def play(self, map: str, target: str, mode: str = '', bots: int = 0) -> dict:
         """Installs a baked map and opens it in the game."""
         return workflow.play_map(self.settings, map, target, mode, bots)
 
-    def test(self, map: str, target: str, mode: str = 'TDM', seconds: int = 60) -> dict:
+    def test(self, map: str, target: str, mode: str = '', seconds: int = 60) -> dict:
         """Loads a baked map in the game without a window and takes pictures."""
         return workflow.test_map(self.settings, map, target, mode, seconds, self.progress)
 

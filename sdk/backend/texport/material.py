@@ -136,41 +136,6 @@ def material_resource_id(pkg: Package, tail: bytes) -> str:
     return tail[o + 12:o + 28].hex()
 
 
-def terrain_ids(pkg: Package, idx: int, e: Export, end: int) -> list[str]:
-    """Ids of the cached terrain material resources of a Terrain export with the native data at `end`: heights, info
-    data, alpha maps, weight maps, then the resources. A resource ends with a reference to the terrain itself."""
-    dat, o = e.data, end
-
-    def i32():
-        nonlocal o
-        v, = struct.unpack_from('<i', dat, o)
-        o += 4
-        return v
-    o += 4 + 2 * struct.unpack_from('<i', dat, o)[0]
-    o += 4 + struct.unpack_from('<i', dat, o)[0]
-    for _ in range(i32()):
-        o += 4 + struct.unpack_from('<i', dat, o)[0]
-    o += 4 + 4 * struct.unpack_from('<i', dat, o)[0]
-    ids = []
-    while o < len(dat):
-        for _ in range(i32()):
-            if struct.unpack_from('<ii', dat, o) != (0, 0):
-                raise ValueError('terrain material resource with compile errors')
-            o += 12
-            ids.append(dat[o:o + 16].hex())
-            o += 20
-            o += 4 + 4 * struct.unpack_from('<i', dat, o)[0]
-            start = o
-            while struct.unpack_from('<i', dat, o)[0] != idx:
-                o += 4
-                if o - start > 200:
-                    raise ValueError('no terrain reference in a terrain material resource')
-            o += 4 + 4 + 8
-            o += 4 + 16 * struct.unpack_from('<i', dat, o)[0]
-            o += 20
-    return ids
-
-
 def obj_ref(pkg: Package, props: list[Prop], name: str) -> int:
     for p in props:
         if p.name == name and len(p.value) >= 4:

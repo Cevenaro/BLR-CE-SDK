@@ -199,6 +199,15 @@ def resource(src: Package, tail: bytes, new: bool, ref, blend: int) -> tuple:
     return out, c.o, tail[o + 12:o + 28].hex()
 
 
+def resource_textures(src: Package, tail: bytes) -> list:
+    """The references to the textures that the shaders of a material use."""
+    if not tail:
+        return []
+    o = 0 if src.version <= OLD else 4
+    n, = struct.unpack_from('<i', tail, o + 32 + 8 * struct.unpack_from('<i', tail, o + 4)[0])
+    return list(struct.unpack_from('<%di' % n, tail, o + 36 + 8 * struct.unpack_from('<i', tail, o + 4)[0]))
+
+
 def references(src: Package, cls: str, props: list, tail: bytes) -> list:
     """The references in the native data of a mesh."""
     if cls == 'StaticMesh':

@@ -180,13 +180,22 @@ def register(tool) -> None:
 
     @tool(gui_lock=True)
     def import_texture(file: str, package: str, name: str, group: str = "") -> dict[str, Any]:
-        """Import one picture (png, tga, bmp) as a Texture2D into a package of the open editor. save_package writes the package."""
+        """Import one picture (png, tga, bmp) as a Texture2D into a package of the open editor. save_package writes the package.
+
+        A texture with that name gets the new picture and keeps its settings."""
         from .server import _console, _require_gui
         path = Path(file)
         if not path.is_file():
             raise FileNotFoundError(path)
-        return _console(_require_gui(), f'NEW TextureFactory NAME={name} PACKAGE={package}' + (f' GROUP={group}' if group else "")
-                        + f' FILE="{path.resolve()}"', timeout_s=60)
+        proc = _require_gui()
+        out = _console(proc, f'NEW TextureFactory NAME={name} PACKAGE={package}' + (f' GROUP={group}' if group else "")
+                       + f' FILE="{path.resolve()}"', timeout_s=60)
+        question = gui.find_window(proc["pid"], "Overwrite existing file?")
+        if question:
+            out["answered"] = "Overwrite existing file? " + gui.press(question, "Keep")
+            gui.wait_idle(proc["pid"], 60)
+            out["dialogs"] = gui.dialog_report(proc["pid"])
+        return out
 
     @tool(destructive=True, gui_lock=True)
     def save_package(package: str) -> dict[str, Any]:
@@ -215,7 +224,7 @@ def register(tool) -> None:
 
     @tool()
     def open_sdk_page(page: str = "Packages") -> str:
-        """Open the SDK window of the editor. page: Packages, Porter, New materials, Scripts, Maps, Navigation or Settings."""
+        """Open the SDK window of the editor. page: Packages, Porter, Scripts, Maps, Navigation, Mods or Settings."""
         return sdk.editor_call(_need_editor(), "open_page", page=page)
 
     def _need_editor() -> int:
@@ -274,15 +283,17 @@ def register(tool) -> None:
 
     @tool(destructive=True)
     def open_game_map(source: str, name: str, replace: bool = False, discard_changes: bool = False, wait_s: int = 90) -> dict[str, Any]:
-        """Make an editable level from a finished map of 1.40 or 3.02 and open it: meshes, lights, decals, effects, volumes, spawns and objectives. The level is named <Map>_From140 or <Map>_From302, with one file for each sublevel. replace=true makes an existing level again and keeps a copy in SDK/backup. The level has no Kismet, terrain or baked light: call build_lighting before a bake."""
+        """Make an editable level from a finished map of 1.40 or 3.02 and open it: meshes, terrain, lights, decals, effects, sounds, volumes, spawns, objectives and Kismet. The level is named <Map>_From140 or <Map>_From302, with one file for each sublevel. replace=true makes an existing level again and keeps a copy in SDK/backup. It has no baked light and no navigation mesh: call build_lighting, and build_paths for bots, before a bake."""
         from .server import _refuse_unsaved
         pid = _need_editor()
         gui.require_ready(pid)
         _refuse_unsaved(pid, discard_changes)
 
         def then(r):
-            done = sdk.editor_call(pid, "make_levels", 600, levels=r["levels"], template=r["template"], files=r["files"])
-            return {"editor": done, "levels": [{"name": x["name"], "file": x["file"], "actors": x["actors"]} for x in r["levels"]],
+            sdk.editor_call(pid, "make_levels", 600, levels=r["levels"], template=r["template"], files=r["files"])
+            kismet = ask("add_kismet", {"source": source, "name": name})
+            done = sdk.editor_call(pid, "open_levels", 600, levels=r["levels"])
+            return {"editor": done, "kismet": kismet, "levels": [{"name": x["name"], "file": x["file"], "actors": x["actors"]} for x in r["levels"]],
                     "actors": r["actors"], "new_packages": r["packages"], "report": r["report"]}
         return start(f"open {name} of {source}", "open_level", {"source": source, "name": name, "replace": replace}, wait_s, then)
 
@@ -351,12 +362,27 @@ def register(tool) -> None:
         """The files of the SDK in a game folder."""
         return ask("installed", {"target": target})
 
+    @tool(read_only=True)
+    def list_mods(target: str) -> list:
+        """The packages in a game folder that are not part of the released game, for each mod. conflicts: a package that another mod or the game has with another GUID. A player with the other package cannot join."""
+        return [{"name": m["name"], "packages": len(m["files"]), "size_mb": round(m["size"] / 1048576, 1), "from_sdk": m["sdk"],
+                 "conflicts": m["conflicts"]} for m in ask("mods", {"target": target})]
+
+    @tool(read_only=True)
+    def check_mod(target: str, name: str, wait_s: int = 90) -> dict[str, Any]:
+        """Check the files of a mod from list_mods: every texture and mip, the DirectX 9 and DirectX 11 shaders of every material, and objects that no file of the game has."""
+        return start(f"check {name} in {target}", "check_mod", {"target": target, "name": name}, wait_s)
+
     @tool(destructive=True)
-    def play_map(map_name: str, target: str, mode: str = "TDM", bots: int = 0) -> dict[str, Any]:
-        """Install a baked map and open it in the game, in a window for the user."""
+    def play_map(map_name: str, target: str, mode: str = "", bots: int = 0) -> dict[str, Any]:
+        """Install a baked map and open it in the game, in a window for the user.
+
+        A bake contains every mode that has a sublevel. mode picks one of them, and empty means TDM or the first one.
+        The error for a wrong mode lists the modes of the map.
+        3.02 joins a local server of its own, which ends with the game."""
         return ask("play", {"map": map_name, "target": target, "mode": mode, "bots": bots})
 
     @tool(destructive=True)
-    def test_map(map_name: str, target: str, mode: str = "TDM", seconds: int = 60, wait_s: int = 90) -> dict[str, Any]:
+    def test_map(map_name: str, target: str, mode: str = "", seconds: int = 60, wait_s: int = 90) -> dict[str, Any]:
         """Load a baked map in the game on a hidden desktop and tell whether the game stays alive. It takes pictures where the game allows them."""
         return start(f"test {map_name} in {target}", "test", {"map": map_name, "target": target, "mode": mode, "seconds": seconds}, wait_s)

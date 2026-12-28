@@ -21,10 +21,10 @@ namespace BlrSdk
 
         public PackagesPage Packages { get; }
         public PorterPage Porter { get; }
-        public MaterialsPage Materials { get; }
         public ScriptsPage Scripts { get; }
         public MapsPage Maps { get; }
         public NavPage Navigation { get; }
+        public ModsPage Mods { get; }
         public SettingsPage SettingsPage { get; }
 
         public SdkWindow()
@@ -32,10 +32,10 @@ namespace BlrSdk
             InitializeComponent();
             AddPage("Packages", Packages = new PackagesPage(this));
             AddPage("Porter", Porter = new PorterPage(this));
-            AddPage("New materials", Materials = new MaterialsPage(this));
             AddPage("Scripts", Scripts = new ScriptsPage(this));
             AddPage("Maps", Maps = new MapsPage(this));
             AddPage("Navigation", Navigation = new NavPage(this));
+            AddPage("Mods", Mods = new ModsPage(this));
             AddPage("Settings", SettingsPage = new SettingsPage(this));
             Closed += (s, e) => { job?.Dispose(); };
             string editor = System.IO.Path.Combine(Paths.Editor, @"Binaries\Win64\FoxGame-x64-Release.exe");
@@ -187,7 +187,9 @@ namespace BlrSdk
             Log(title);
             try
             {
-                return await own.Call(method, parameters, Log);
+                object result = await own.Call(method, parameters, Log);
+                StatusText.Text = title + ": finished";
+                return result;
             }
             catch (BackendException ex)
             {
@@ -196,7 +198,7 @@ namespace BlrSdk
             }
             finally
             {
-                own.Dispose();
+                own.Finish();
                 job = null;
                 Busy.IsIndeterminate = false;
                 Busy.Visibility = StopButton.Visibility = Visibility.Collapsed;

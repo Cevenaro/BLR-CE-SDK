@@ -95,6 +95,7 @@ DISMISSIBLE = {
     "Startup Tip": ("OK", "Close"),
     "Welcome": ("OK", "Close"),
     "Map Check": ("Close",),
+    "Updating Changed Materials": ("Cancel",),
     "Message": ("OK", "Close"),
 }
 
@@ -190,10 +191,18 @@ def is_busy(pid: int) -> bool:
     return any(title in PROGRESS_DIALOGS for _h, title, _c in windows_for_pid(pid, True))
 
 
+def confirm_notes(pid: int) -> None:
+    """Confirms a message with only an OK button that stops a running step, such as the size note of a save."""
+    note = find_window(pid, "Message") if is_busy(pid) else 0
+    if note:
+        press(note, "OK")
+
+
 def wait_idle(pid: int, timeout_s: float) -> bool:
     """Wait until the editor accepts input or a dialog needs an answer. False on timeout."""
 
     def settled() -> bool:
+        confirm_notes(pid)
         if is_busy(pid):
             return False
         return frame_enabled(pid) or bool(dialog_report(pid)["dialogs"])
@@ -413,7 +422,7 @@ def save_current(pid: int, dest: Path, timeout_s: float = 60) -> bool:
     before = _mtime(dest)
     menu_command(pid, "File > Save Current Level")
     wait_for(
-        lambda: find_window(pid, "Save As") or (_mtime(dest) > before and frame_enabled(pid)),
+        lambda: confirm_notes(pid) or find_window(pid, "Save As") or (_mtime(dest) > before and frame_enabled(pid)),
         timeout_s,
         0.3,
     )
@@ -427,10 +436,18 @@ def save_all(pid: int, dest: Path, timeout_s: float = 120) -> list[str]:
     """Save the open level `dest` and its loaded sublevels. Returns the changed files of the folder."""
     before = {f: _mtime(f) for f in dest.parent.glob("*.fmap")}
     menu_command(pid, "File > Save All Levels (Force)")
-    # The editor writes the main level first and shows its progress window until the last sublevel.
-    wait_for(lambda: _mtime(dest) > before[dest], timeout_s, 0.1)
-    wait_for(lambda: frame_enabled(pid) and not is_busy(pid), timeout_s, 0.3)
-    return sorted(f.name for f, t in before.items() if _mtime(f) > t)
+    wait_for(lambda: confirm_notes(pid) or _mtime(dest) > before[dest], timeout_s, 0.1)
+    # The progress window closes for a moment between two levels, so the files must stay the same for two seconds.
+    last, since, end = {}, time.monotonic(), time.monotonic() + timeout_s
+    while time.monotonic() < end:
+        confirm_notes(pid)
+        now = {f: _mtime(f) for f in before}
+        if now != last or not frame_enabled(pid) or is_busy(pid):
+            last, since = now, time.monotonic()
+        elif time.monotonic() - since > 2:
+            break
+        time.sleep(0.2)
+    return sorted(f.name for f, t in before.items() if last.get(f, t) > t)
 
 
 def _file_name_edit(dialog: int) -> int:

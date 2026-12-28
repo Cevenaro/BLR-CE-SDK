@@ -26,6 +26,8 @@ A bake needs 6 GB of free disk space. 16 GB of memory is the minimum for a large
 
 `SDK\BLR SDK.exe` opens the same tools without the editor.
 
+The zip also has four packages in `FoxGame\Content\Packages`. Assets of the Steam release use them, but the release does not have them.
+
 To remove the SDK, delete `Binaries\Win64\DINPUT8.dll` and the folder `SDK`. Your bakes and ports are in the folder `SDK` too, so copy them first.
 
 ## Bake a map
@@ -33,7 +35,24 @@ To remove the SDK, delete `Binaries\Win64\DINPUT8.dll` and the folder `SDK`. You
 1. Save the map in `FoxGame\Content\Maps`.
 2. Select **BLR SDK > Bake map for 1.40**, **Bake map for 3.02** or **Bake map for both games**.
 3. Read the report on the page **Maps**. It lists each problem, for example a missing shader.
-4. Select **Play map in 1.40** or **Play map in 3.02**. The SDK copies the map into the game and starts it.
+4. Select **Play map in 1.40** or **Play map in 3.02**. The SDK copies the map into the game and starts it. The game opens the lobby of the map first. Press **BEGIN GAME** there.
+
+One bake contains all game modes of the map. Each mode needs its sublevel, for example `MyMap_CTF` with the flags:
+
+| Sublevel | Modes |
+| --- | --- |
+| `_Spawns` | TDM, DM, KC, LTS (in 1.40 also CTDM and LMS) |
+| `_LMS` | LMS in 3.02 |
+| `_CTF` | CTF |
+| `_Domination` | CP |
+| `_TKOTH` | TKOTH |
+| `_SND` | SND |
+| `_Netwar` | EOTS, only in 1.40 |
+| `_PL` | PL, only in 1.40 |
+
+`_Audio` and `_Pathing` load in every mode. **Play mode** on the Maps page sets only the mode that **Play** starts. In 3.02, **Play** starts a local BLRevive server and joins it. The server ends when you close the game.
+
+A 3.02 server skips these map names in a playlist: Alley, COMP_HeavyMetal, COMP_Nuken, COMP_Piledriver, COMP_Vortex, Dropzone, Dropzone2, Nuken, OffShore and Slumlord. Save such a map under another name.
 
 The result is in `SDK\builds\<map>\<game>`. The zip in this folder is ready for other players.
 
@@ -52,7 +71,7 @@ A bake uses shaders and game data only from the target game. If the target game 
 
 The new level has the name of the map and `_From140` or `_From302`, for example `HeloDeck_From140`. The original map does not change.
 
-The level has the meshes, lights, decals, effects, sounds, volumes, spawns, objectives and map settings of the original. A finished map has no Kismet source, so doors, alarms and other scripted parts do not work until you make them again. The old terrain type and the links to prefabs are also missing. The report on the page lists everything that the SDK left out.
+The level has the meshes, terrain, plants, lights, decals, effects, sounds, volumes, spawns, objectives and map settings of the original. It also has the Kismet with all nodes, links and Matinee tracks, so doors, alarms and sounds work. A finished map does not store the positions of the Kismet nodes. The SDK places the nodes again and leaves out the comment boxes. The links to prefabs are missing. Painted plants become normal meshes in the group `Plants`. The report on the page lists everything that the SDK left out.
 
 **Make it again** makes a new level from the game. The SDK first copies your level into `SDK\backup`.
 
@@ -84,6 +103,16 @@ The games do not keep the graph of a material. An imported material shows its te
 
 The result is in `SDK\ports\<name>\<game>`.
 
+### Sounds
+
+1.40 lacks many sounds of 3.02, for example those of Rig and Crashsite. A bake or a port for 1.40 does these steps:
+
+- It builds a new sound bank with the missing sounds. The bank is a `.bnk` file in `FoxGame\CookedPCConsole`. Each player needs it, but the server does not.
+- It lowers these sounds by 8 dB, because 1.40 plays the same sound louder.
+- It sorts the sound volumes of the map. 1.40 uses the first volume around the player, so a room must be in the list before the area around it.
+
+The SDK does not build sound banks for 3.02. A few weapon loops cannot be converted. The report lists them.
+
 To export your own assets, select them in the Content Browser of the editor. Then right-click and select **Export to 1.40** or **Export to 3.02**.
 
 ## Navigation
@@ -93,6 +122,18 @@ Bots walk only on the navigation mesh. For your own map, place a Pylon and selec
 The page **Navigation** shows the mesh of any map from above. Orange floor has no way to the main floor. You can connect two polygons, remove floor, save a repaired copy and install it. The original file comes back when you remove the files of the SDK on the page **Settings**.
 
 Test a repaired mesh with bots. The mesh does not know about invisible walls.
+
+## Check installed mods
+
+A player often has a problem because two mods disagree or because a file is not complete.
+
+1. Open **BLR SDK > Check installed mods**. The list shows every package in the game folder that is not part of the released game.
+2. Select one or more mods and select **Check**.
+3. Read the report. It lists textures without data, materials without a DirectX 9 or DirectX 11 shader, and objects that no file of the game has.
+
+**Conflict** means that two mods contain a package with the same name but another identity number (GUID). A server can then refuse the player. Bake or port one of the two mods again under another name.
+
+**Remove** deletes a mod that the SDK installed. The SDK does not remove other mods.
 
 ## MCP server
 
@@ -121,8 +162,7 @@ blrsdk.exe bake map=COMP_MyMap targets=["1.40","3.02"]
 
 ## Known limits
 
-- The editor closes with an error on some PCs. The editor does this without the SDK too. Your saved files are correct.
-- The SDK does not port landscape layer info objects to 1.40. This version has no such class.
+- Blacklight 1.40 cannot show a landscape. The bake for 1.40 leaves the landscape out and lists it as a problem. Use a Terrain for a map that must work in both games.
 - A map in 1.40 needs the same files on the server and on each client.
 
 ## Build from source
@@ -138,10 +178,20 @@ The zip is in `dist`.
 
 | Folder | Content |
 |---|---|
-| `src/loader` | `DINPUT8.dll`. It loads the SDK into the editor, and corrects faults of the editor in memory. |
+| `src/loader` | `DINPUT8.dll`. It loads the SDK into the editor, corrects faults of the editor in memory, and starts the cooker without the editor window. |
 | `src/ui` | `BlrSdk.dll`. The menu, the windows and the connection to the editor. |
 | `src/launcher` | `BLR SDK.exe`. The same windows without the editor. |
 | `src/scripts` | `BlrScripts.exe`. The decompiler, with UELib. |
 | `backend/texport` | Reads and writes packages, textures, meshes, materials and shader caches of both games. |
 | `backend/blrsdk` | The service: bakes, imports, ports, checks and installs. |
 | `backend/cemcp` | The MCP server. |
+
+After a change to the level text, compare it with the maps of both games:
+
+```
+python tools\check_levels.py --home "<editor folder>\SDK"
+```
+
+## License
+
+The BLR SDK has the MIT license, see `LICENSE`. `SDK\LICENSES.txt` in the editor folder lists the licenses of its libraries.

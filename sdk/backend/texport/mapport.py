@@ -15,14 +15,16 @@ import os
 import struct
 import uuid
 
-from . import material, native, objport, texture
+from . import material, native, objport, terrain, texture
 from .net140 import Net140, forced_root, net_index_offset, tag_start
+from .shadercache import value_key
 from .upk import V302, Export, Import, Package, Prop, find_inline_bulk, split_name
 
 LEVEL_GAP_841 = struct.pack('<4i', 16, 0, 0, 11)
 TEXTURES = {'Texture2D', 'LightMapTexture2D', 'ShadowMapTexture2D', 'TerrainWeightMapTexture', 'TextureFlipBook'}
 MATERIALS = {'Material', 'DecalMaterial'}
 INSTANCES = {'MaterialInstanceConstant', 'LandscapeMaterialInstanceConstant'}
+LANDSCAPES = {'Landscape', 'LandscapeProxy'}
 # Classes whose unchanged data can hold inline bulk data (light map samples, mesh index buffers).
 BULK_CLASSES = {'StaticMeshComponent', 'DecalComponent', 'TerrainComponent', 'ModelComponent', 'SkeletalMesh',
                 'InstancedStaticMeshComponent', 'SplineMeshComponent', 'LandscapeComponent',
@@ -95,6 +97,7 @@ class MapConverter:
         self.owner = ''         # map name; packages that the game lacks get it as a suffix
         self.build = ''
         self.lost_mips = set()  # textures without the mip that the highest quality requests
+        self.left_out = []      # parts of the map that the target game cannot show
 
     # Helpers
 
@@ -159,12 +162,11 @@ class MapConverter:
                 elif cls == 'WorldInfo':
                     d.data = self._streaming(src, e, dst, stats)
                 elif cls == 'Level':
-                    d.data = self._level(src, e)
+                    d.data = self._level(src, e, stem)
                     stats['levels'] += 1
                 elif cls == 'Terrain':
-                    for rid in material.terrain_ids(src, i, e, self.props_at(src, e)[2]):
-                        keys.append(((rid, (), (), (), ()), where))
-                        stats['terrain materials'] += 1
+                    d.data, ids = self._terrain(src, i, e, stats)
+                    keys += [((rid, (), (), (), ()), where) for rid in ids]
                     d.bulk_rels = find_inline_bulk(e.data, e.old_offset)
                 elif cls in BULK_CLASSES:
                     d.bulk_rels = find_inline_bulk(e.data, e.old_offset)
@@ -190,6 +192,27 @@ class MapConverter:
         self.keys = keys
         self.report.append('%s: %s' % (stem, ', '.join('%s %d' % kv for kv in sorted(stats.items()))))
         return dst
+
+    def _terrain(self, src: Package, i: int, e: Export, stats) -> tuple:
+        """(data, Ids of the shader maps) of a terrain. Unchanged layers of a game get the shaders of the game."""
+        data, ids = bytearray(e.data), []
+        for r in terrain.resources(src, i, e, self.props_at(src, e)[2]):
+            stats['terrain materials'] += 1
+            names = terrain.texture_names(src, r)
+            rows = [rid for rid, textures in terrain.stock().get(r.layers, ()) if textures == names]
+            hit = next((rid for has in (self._target_has, self._other_has) for rid in rows if has((rid, (), (), (), ()))), None)
+            if hit and hit != r.id:
+                data[r.at:r.at + 16] = bytes.fromhex(hit)
+                stats['terrain materials drawn by shaders of the game'] += 1
+            ids.append(hit or r.id)
+        return bytes(data), ids
+
+    def _target_has(self, key) -> bool:
+        return all(c.find(key) is not None for c in self.env.target_caches())
+
+    def _other_has(self, key) -> bool:
+        maps = [objport.other_game_maps(self.env, sm)[1].get(value_key(key)) for sm in ('SM3', 'SM5')]
+        return all(m and m['whole'] for m in maps)
 
     def _texture(self, src: Package, e: Export, dst: Package, path: str, stats):
         t = texture.parse(src, e)
@@ -309,12 +332,20 @@ class MapConverter:
             out.append(p)
         return bytes(e.data[:s]) + dst.write_props(out) + bytes(e.data[end:])
 
-    def _level(self, src: Package, e: Export):
+    def _level(self, src: Package, e: Export, stem: str):
         s, _, end = self.props_at(src, e)
         if self.to302:
             return e.data
         at = Level(e.data, end).gap_offset()
-        return bytes(e.data[:at]) + LEVEL_GAP_841 + bytes(e.data[at:])
+        data = bytearray(e.data)
+        # 1.40 stops in the graphics driver when it draws a landscape.
+        for k in range(struct.unpack_from('<i', data, end + 4)[0]):
+            r, = struct.unpack_from('<i', data, end + 8 + 4 * k)
+            if r > 0 and src.class_of(src.exports[r - 1]) in LANDSCAPES:
+                struct.pack_into('<i', data, end + 8 + 4 * k, 0)
+                self.left_out.append('%s: 1.40 cannot show a landscape, so %s and its ground are left out. A Terrain works in '
+                                     'both games.' % (stem, src.obj_name(r)))
+        return bytes(data[:at]) + LEVEL_GAP_841 + bytes(data[at:])
 
     def _collections(self, src: Package, dst: Package, stats) -> set:
         """Writes the 841 matrix list of each StaticMeshCollectionActor from the Translation and Rotation of its
@@ -365,8 +396,7 @@ class MapConverter:
     def add_shader_caches(self, dst: Package, keys: list, name: str) -> list:
         """Appends SeekFreeShaderCacheSM3 and SM5 exports with the converted 3.02 shader maps of `keys`. A key that both
         1.40 caches hold keeps the 1.40 shader map: the same key is the same material version."""
-        caches = self.env.target_caches()
-        own = [(k, w) for k, w in keys if not all(c.find(k) is not None for c in caches)]
+        own = [(k, w) for k, w in keys if not self._target_has(k)]
         if len(own) < len(keys):
             self.report.append('%s: %d shader maps come from the caches of the %s game' % (name, len(keys) - len(own), self.env.target))
         keys = own
@@ -588,7 +618,8 @@ class MapConverter:
             path = src.path_of(-i)
             pkg, idx = g.resolve(src, -i)
             if not idx:
-                self.unresolved[(im.class_package, im.class_name, path)] += 1
+                if not (self.left_out and path.lower() == 'engine.landscapelayerinfoobject'):
+                    self.unresolved[(im.class_package, im.class_name, path)] += 1
                 stats['imports the game lacks'] += 1
                 continue
             copies[-i] = g.copy(pkg, idx)

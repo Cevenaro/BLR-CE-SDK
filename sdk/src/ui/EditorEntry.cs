@@ -72,10 +72,10 @@ namespace BlrSdk
             Add("Package browser...", null, () => SdkWindow.Open("Packages"));
             Add("Open a game map...", null, () => SdkWindow.Open("Maps", w => w.Maps.ShowGames()));
             Add("Asset porter...", null, () => SdkWindow.Open("Porter"));
-            Add("New materials from pictures...", null, () => SdkWindow.Open("New materials"));
             Add("Script browser...", null, () => SdkWindow.Open("Scripts"));
             Add("Maps and bakes...", null, () => SdkWindow.Open("Maps"));
             Add("Navigation viewer...", null, () => SdkWindow.Open("Navigation"));
+            Add("Check installed mods...", null, () => SdkWindow.Open("Mods"));
             Add(null);
             Add("Settings...", null, () => SdkWindow.Open("Settings"));
             IntPtr bar = GetMenu(frame);
@@ -250,8 +250,7 @@ namespace BlrSdk
                 var row = new MenuItem { Header = "Export to " + t, Tag = Mark, IsEnabled = Paths.HasGame(t) };
                 row.Click += (s, a) => EditorMenu.Guard(() =>
                 {
-                    if (ContentLink.SaveFirst(view, assets))
-                        SdkWindow.Open("Porter", w => w.Porter.ExportAssets(assets, t));
+                    ContentLink.SaveFirst(view, assets, () => SdkWindow.Open("Porter", w => w.Porter.ExportAssets(assets, t)));
                 });
                 menu.Items.Add(row);
             }

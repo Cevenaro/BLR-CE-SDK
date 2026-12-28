@@ -10,7 +10,8 @@ import re
 import shutil
 
 PLATFORM = 'PCConsole'
-# Changes in the memory of the cooker: (address, old bytes, new bytes).
+BASE = 0x140000000
+# Changes in the memory of the cooker: (address, old bytes, new bytes). Windows can load the program at another place than BASE.
 PATCHES = (
     # This editor build never sets the flag that tells a commandlet from the editor. Two tests of that flag must take the
     # commandlet branch.
@@ -44,6 +45,18 @@ class _Limits(ctypes.Structure):
                 ('affinity', ctypes.c_size_t), ('classes', W.DWORD * 2), ('io', ctypes.c_uint64 * 6), ('memory', ctypes.c_size_t * 4)]
 
 
+def end_with_this_process(k, handle):
+    """Windows ends the program when it closes the last handle of this job object, so a stopped service leaves no program."""
+    k.CreateJobObjectW.restype = W.HANDLE
+    k.SetInformationJobObject.argtypes = [W.HANDLE, ctypes.c_int, ctypes.c_void_p, W.DWORD]
+    k.AssignProcessToJobObject.argtypes = [W.HANDLE, W.HANDLE]
+    job = k.CreateJobObjectW(None, None)
+    kill_on_close, extended = 0x2000, 9
+    limits = _Limits(flags=kill_on_close)
+    k.SetInformationJobObject(job, extended, ctypes.byref(limits), ctypes.sizeof(limits))
+    k.AssignProcessToJobObject(job, handle)
+
+
 class Cooker:
     """The cooker process. `poll` returns None while it runs, then its exit code."""
 
@@ -62,10 +75,11 @@ class Cooker:
                                 create_suspended | no_window, None, cwd, ctypes.byref(si), ctypes.byref(pi)):
             raise CookerError('Cannot start the cooker: %s' % ctypes.WinError(ctypes.get_last_error()))
         self.pid, self._h = pi.pid, pi.process
-        self._end_with_this_process()
+        end_with_this_process(k, self._h)
         try:
-            for patch in PATCHES:
-                self._patch(*patch)
+            move = self._load_address() - BASE
+            for address, old, new in PATCHES:
+                self._patch(address + move, old, new)
         except CookerError:
             k.TerminateProcess(pi.process, 1)
             raise
@@ -73,17 +87,14 @@ class Cooker:
             k.ResumeThread(pi.thread)
             k.CloseHandle(pi.thread)
 
-    def _end_with_this_process(self):
-        """Windows ends the cooker when it closes the last handle of this job object, so a stopped service leaves no cook."""
-        k = self._k
-        k.CreateJobObjectW.restype = W.HANDLE
-        k.SetInformationJobObject.argtypes = [W.HANDLE, ctypes.c_int, ctypes.c_void_p, W.DWORD]
-        k.AssignProcessToJobObject.argtypes = [W.HANDLE, W.HANDLE]
-        self._job = k.CreateJobObjectW(None, None)
-        kill_on_close, extended = 0x2000, 9
-        limits = _Limits(flags=kill_on_close)
-        k.SetInformationJobObject(self._job, extended, ctypes.byref(limits), ctypes.sizeof(limits))
-        k.AssignProcessToJobObject(self._job, self._h)
+    def _load_address(self) -> int:
+        query = ctypes.WinDLL('ntdll').NtQueryInformationProcess
+        query.argtypes = [W.HANDLE, ctypes.c_int, ctypes.c_void_p, W.ULONG, ctypes.c_void_p]
+        info, base = (ctypes.c_uint64 * 6)(), ctypes.create_string_buffer(8)
+        # The second value is the address of the process block. The block holds the load address at 16.
+        if query(self._h, 0, info, ctypes.sizeof(info), None) or not self._k.ReadProcessMemory(self._h, info[1] + 16, base, 8, None):
+            raise CookerError('Cannot find the cooker in memory.')
+        return int.from_bytes(base.raw, 'little')
 
     def _patch(self, address: int, old: bytes, new: bytes):
         buf = ctypes.create_string_buffer(len(old))

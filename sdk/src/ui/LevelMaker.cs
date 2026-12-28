@@ -5,14 +5,15 @@ using System.Linq;
 
 namespace BlrSdk
 {
-    /// <summary>Makes levels in the editor from the texts that the service writes for a map of a game.</summary>
+    /// <summary>Makes levels in the editor from the texts that the service writes for a map of a game. The order: Make, then the service
+    /// adds the Kismet to the saved files, then Open.</summary>
     internal static class LevelMaker
     {
         // Each game mode loads these sublevels. The others belong to one mode only.
         private static readonly string[] Always = { "_pathing", "_spawns", "_audio" };
 
         /// <summary>`levels`: the main level first, each with name, text, world and file. `template`: an empty level. `files`: the new
-        /// packages. Runs on the thread of the editor windows and leaves the main level open.</summary>
+        /// packages. Runs on the thread of the editor windows.</summary>
         public static string Make(object[] levels, string template, IEnumerable<string> files)
         {
             if (levels.Length == 0)
@@ -22,9 +23,10 @@ namespace BlrSdk
             foreach (object level in levels)
             {
                 string file = level.Text("file");
-                EditorProgram.Command("MAP LOAD FILE=\"" + template + "\" TEMPLATE=1");
+                EditorProgram.OpenLevel(template, true);
                 EditorProgram.Command("MAP IMPORTADD FILE=\"" + level.Text("text") + "\"");
                 EditorProgram.SetWorldInfo(level.Text("world"));
+                EditorProgram.FinishLandscapes();
                 // The import leaves all actors selected, and the editor would ask about so many.
                 EditorProgram.SelectNone();
                 EditorProgram.Command("MAP REBUILD ALLVISIBLE");
@@ -32,6 +34,12 @@ namespace BlrSdk
                     throw new InvalidOperationException("The editor did not save the level " + level.Text("name") + ".");
                 EditorProgram.Register(file);
             }
+            return "The editor saved " + levels.Length + " levels.";
+        }
+
+        /// <summary>Opens the main level with the sublevels of each game mode. Runs on the thread of the editor windows.</summary>
+        public static string Open(object[] levels)
+        {
             string main = levels[0].Text("file");
             EditorProgram.OpenLevel(main);
             string[] parts = levels.Skip(1).Select(l => l.Text("name"))

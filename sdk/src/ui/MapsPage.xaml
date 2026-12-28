@@ -17,7 +17,7 @@
                       DockPanel.Dock="Top" AutomationProperties.Name="Game maps">
                 <ListView.View>
                     <GridView>
-                        <GridViewColumn Header="Map" Width="190" DisplayMemberBinding="{Binding Name}" />
+                        <GridViewColumn Header="Map" Width="230" DisplayMemberBinding="{Binding Name}" />
                         <GridViewColumn Header="Sublevels" Width="70" DisplayMemberBinding="{Binding Sublevels}" />
                         <GridViewColumn Header="Level in the editor" Width="260" DisplayMemberBinding="{Binding Level}" />
                     </GridView>
@@ -26,7 +26,7 @@
             <ListView x:Name="List" SelectionMode="Single" SelectionChanged="OnSelect">
                 <ListView.View>
                     <GridView>
-                        <GridViewColumn Header="Map" Width="190" DisplayMemberBinding="{Binding Name}" />
+                        <GridViewColumn Header="Map" Width="230" DisplayMemberBinding="{Binding Name}" />
                         <GridViewColumn Header="Sublevels" Width="70" DisplayMemberBinding="{Binding Sublevels}" />
                         <GridViewColumn Header="Bake for 1.40" Width="170" DisplayMemberBinding="{Binding State140}" />
                         <GridViewColumn Header="Bake for 3.02" Width="170" DisplayMemberBinding="{Binding State302}" />
@@ -46,7 +46,7 @@
                             ToolTip="Repairs a road or a floor with wrong colours. Adds the shaders that Blacklight 3.02 lacks for this map." />
                 </StackPanel>
                 <TextBlock Style="{StaticResource Hint}" Margin="0,8,0,0"
-                           Text="Makes an editable level from a finished game map: meshes, lights, decals, effects, volumes, spawns and objectives, each with its values. Assets that the editor lacks are copied into Content\Imported. A finished map has no Kismet, no terrain source and no baked light, so build the lighting before a bake." />
+                           Text="Makes an editable level from a finished game map: meshes, terrain, lights, decals, effects, sounds, volumes, spawns, objectives and Kismet. Assets that the editor lacks are copied into Content\Imported. The new level has no baked light, so build the lighting before a bake." />
                 <TextBlock x:Name="GameNote" Style="{StaticResource Hint}" Margin="0,8,0,0" />
             </StackPanel>
             <Grid DockPanel.Dock="Top" x:Name="Actions">
@@ -74,13 +74,15 @@
                 <Button x:Name="BakeBoth" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="3" Content="Bake for both games" Tag="1.40 3.02"
                         Click="OnBake" Margin="0,3,6,3" />
                 <Button x:Name="OpenMap" Grid.Row="2" Grid.Column="4" Content="Open in the editor" Click="OnOpen" HorizontalAlignment="Left" Margin="0,3,6,3" />
-                <TextBlock Grid.Row="3" Text="Mode" VerticalAlignment="Center" Margin="0,0,12,0" />
-                <ComboBox x:Name="Mode" Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,3,6,3" SelectedIndex="0" MinWidth="70" />
+                <TextBlock Grid.Row="3" Text="Play mode" VerticalAlignment="Center" Margin="0,0,12,0" />
+                <ComboBox x:Name="Mode" Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,3,6,3" SelectedIndex="0" MinWidth="70"
+                          SelectionChanged="OnMode" />
                 <StackPanel Grid.Row="3" Grid.Column="3" Grid.ColumnSpan="2" Orientation="Horizontal">
                     <TextBlock Text="Bots" VerticalAlignment="Center" Margin="0,0,6,0" />
                     <TextBox x:Name="Bots" Text="0" Width="36" Margin="0,3" />
                 </StackPanel>
             </Grid>
+            <TextBlock x:Name="ModeNote" DockPanel.Dock="Top" TextWrapping="Wrap" Margin="0,4,0,0" Foreground="{StaticResource Dim}" />
             <TextBlock x:Name="ReportTitle" DockPanel.Dock="Top" Style="{StaticResource Title}" Text="Report of the last bake" Margin="0,12,0,4" />
             <TextBox x:Name="Report" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Consolas" FontSize="11"
                      VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" />

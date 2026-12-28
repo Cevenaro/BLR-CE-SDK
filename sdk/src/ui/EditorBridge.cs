@@ -85,6 +85,8 @@ namespace BlrSdk
                     return ContentLink.Do(() => Picture(p.Text("asset"), p.Text("file"), Math.Max(32, Math.Min(1024, p.Number("size") == 0 ? 256 : p.Number("size")))));
                 case "make_levels":
                     return ContentLink.Do(() => LevelMaker.Make(p.Items("levels").ToArray(), p.Text("template"), Texts(p, "files")));
+                case "open_levels":
+                    return ContentLink.Do(() => LevelMaker.Open(p.Items("levels").ToArray()));
                 case "open_level":
                     return ContentLink.Do(() =>
                     {

@@ -124,6 +124,12 @@ class Index:
         return self.db.execute('select p.file, o.idx from objects o join packages p on p.id = o.package'
                                ' where o.path = ? and o.class = ? order by p.file', (path, cls)).fetchall()
 
+    def name(self, file: str, index: int) -> str:
+        """The full path of an object."""
+        row = self.db.execute('select o.name from objects o join packages p on p.id = o.package where p.file = ? and o.idx = ?',
+                              (file, index)).fetchone()
+        return row[0] if row else ''
+
     def named(self, name: str, cls: str = '') -> list:
         """[(file, export index, class)] of the objects with the full path `name`. The package of that name comes first."""
         rows = self.db.execute('select p.file, o.idx, o.class from objects o join packages p on p.id = o.package'

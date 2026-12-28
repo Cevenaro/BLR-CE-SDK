@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import ctypes as C
 import ctypes.wintypes as W
+import json
 import os
+import socket
 import struct
 import threading
 import subprocess
@@ -12,7 +14,8 @@ import time
 import psutil
 from PIL import Image
 
-from .build import BuildError
+from .build import PLAYLIST_NAMES, BuildError
+from .cooker import end_with_this_process
 
 u = C.WinDLL('user32', use_last_error=True)
 k = C.WinDLL('kernel32', use_last_error=True)
@@ -21,7 +24,6 @@ ps = C.WinDLL('psapi')
 for f in (u.CreateDesktopW, u.GetDC, g.CreateCompatibleDC, g.CreateCompatibleBitmap, g.SelectObject, k.OpenProcess):
     f.restype = C.c_void_p
 DESKTOP = 'BlrSdk'
-MODES_140 = {'SND': 'S+D'}
 
 
 class STARTUPINFO(C.Structure):
@@ -82,6 +84,8 @@ def free_mouse(pid: int):
 
 
 class Game:
+    server = None       # the local server of this game
+
     def __init__(self, exe: str, args: str, hidden: bool = False):
         self.exe, self.hidden = os.path.abspath(exe), hidden
         if not os.path.exists(self.exe):
@@ -170,6 +174,16 @@ class Game:
         if self.alive():
             k.TerminateProcess(self.handle, 0)
             k.WaitForSingleObject(self.handle, 10000)
+        if self.server:
+            self.server.stop()
+
+    def keep_server(self):
+        """Ends the server when the player closes the game. The thread keeps this process alive until then."""
+        def wait():
+            k.WaitForSingleObject(self.handle, 0xFFFFFFFF)
+            self.stop()
+        if self.server:
+            threading.Thread(target=wait).start()
 
 
 def is_running(folder: str) -> list:
@@ -188,14 +202,67 @@ def exe_of(game: str, target: str) -> str:
 
 
 START_FILE = 'blrsdk-play.txt'
+PLAYLIST = 'blrsdk-play'
+
+
+def has_blrevive(game: str) -> bool:
+    return all(os.path.isfile(os.path.join(game, 'Binaries', 'Win32', f)) for f in ('DINPUT8.dll', os.path.join('Modules', 'server-utils.dll')))
+
+
+def free_port() -> int:
+    for port in range(7790, 7890):
+        try:
+            for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
+                with socket.socket(socket.AF_INET, kind) as s:
+                    s.bind(('0.0.0.0', port))
+            return port
+        except OSError:
+            pass
+    raise BuildError('There is no free port for the local server.')
+
+
+def start_server(game: str, name: str, mode: str, bots: int) -> tuple:
+    """Starts a 3.02 server on the hidden desktop and waits until it answers. Returns (server, port)."""
+    config = os.path.join(game, 'FoxGame', 'Config', 'BLRevive')
+    lists = os.path.join(config, 'server_utils', 'playlists')
+    os.makedirs(lists, exist_ok=True)
+    with open(os.path.join(lists, PLAYLIST + '.json'), 'w', encoding='utf-8') as f:
+        json.dump([{'Map': name, 'GameMode': PLAYLIST_NAMES.get(mode, mode), 'Properties': {'NumBots': bots, 'MaxBotCount': bots}}], f)
+    port = free_port()
+    url = 'server %s?Game=FoxGame.FoxGameMP_%s?ServerName=BLR_SDK?Port=%d?NumBots=%d?MaxPlayers=16?Playlist=%s' % (
+        name, mode, port, bots, PLAYLIST)
+    if os.path.isfile(os.path.join(config, 'default-Server.json')):
+        url += '?config=default-Server'
+    server, end = Game(exe_of(game, '3.02'), url, True), time.time() + 90
+    end_with_this_process(k, server.handle)
+    while server.alive() and time.time() < end:
+        with socket.socket() as s:
+            s.settimeout(1)
+            if s.connect_ex(('127.0.0.1', port)) == 0:
+                return server, port
+        time.sleep(.5)
+    server.stop()
+    raise BuildError('The local server of Blacklight 3.02 did not start with the map %s.' % name)
 
 
 def start_map(game: str, target: str, name: str, mode: str = 'TDM', hidden: bool = False, width: int = 1280, height: int = 720,
               bots: int = 0, extra: str = '') -> Game:
-    """Opens a map without a server and without a login."""
-    url = '%s?Game=FoxGame.FoxGameMP_%s?Name=Player' % (name, MODES_140.get(mode, mode) if target == '1.40' else mode)
+    """Opens a map without a login. In 3.02, BLRevive loads the mode sublevels of a new map only on a server, so the game joins a
+    local server."""
+    if target == '3.02' and has_blrevive(game):
+        server, port = start_server(game, name, mode, bots)
+        try:
+            g_ = Game(exe_of(game, target), '127.0.0.1:%d?Name=Player? -windowed -ResX=%d -ResY=%d %s%s' % (
+                port, width, height, extra, ' -nosound' if hidden else ''), hidden)
+        except BaseException:
+            server.stop()
+            raise
+        g_.server = server
+        return g_
+    # BLRevive reads the player name up to the next question mark.
+    url = '%s?Game=FoxGame.FoxGameMP_%s?Name=Player%s' % (name, mode, '?' if target == '3.02' else '')
     if bots:
-        url += '?NumBots=%d' % bots
+        url = url.rstrip('?') + '?NumBots=%d' % bots
     args = '-windowed -ResX=%d -ResY=%d %s' % (width, height, extra)
     if target == '1.40':
         # 1.40 ignores a map on the command line, but it runs a file of console commands.
@@ -207,13 +274,6 @@ def start_map(game: str, target: str, name: str, mode: str = 'TDM', hidden: bool
     if hidden:
         args += ' -nosound'
     return Game(exe_of(game, target), args, hidden)
-
-
-def remove_start_file(game: str):
-    """Removes the console commands that start_map wrote into the 1.40 game."""
-    path = os.path.join(game, 'Binaries', START_FILE)
-    if os.path.exists(path):
-        os.remove(path)
 
 
 def crash_files(game: str) -> set:
@@ -228,6 +288,13 @@ def open_levels(pid: int) -> list:
     except psutil.Error:
         return []
     return sorted({os.path.splitext(os.path.basename(f))[0] for f in files if f.lower().endswith(('.upk', '.fmap'))}, key=str.lower)
+
+
+def remove_start_file(game: str):
+    """Removes the console commands that start_map wrote into the 1.40 game."""
+    path = os.path.join(game, 'Binaries', START_FILE)
+    if os.path.exists(path):
+        os.remove(path)
 
 
 def test_map(game: str, target: str, name: str, mode: str = 'TDM', seconds: int = 60, shots: str = '', bots: int = 0,

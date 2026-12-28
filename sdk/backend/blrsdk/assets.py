@@ -14,6 +14,7 @@ from texport.objport import CACHE_FLAGS, EDITOR_ONLY, GraphPort
 from texport.port import OBJ_FLAGS, PKG_OBJ_FLAGS, ROOT_PKG_FLAGS, SF_FLAGS, guid_cache
 from texport.material import read_param_set
 from texport.shadercache import value_key
+from texport.sound import Sounds
 from texport.curves import EffectValues
 from texport.types import Types
 from texport.upk import EDITOR, V140, V302, Export, Package, Prop
@@ -306,8 +307,10 @@ class AssetPort(GraphPort):
         self.placed = {}                        # {full path: class} of every copied top object
         self.base = ''                          # the Id of the parent that the instance in work was built with
         self.columns = collections.Counter()    # {(package, material, is a texture): nodes so far}
+        self.layers = {}                        # {landscape layer: its texture node}
         self.dirs, self.inner = source.tfc_dirs(), 100000
         self.same = job.same if job else Same(source, target, self.types)
+        self.sounds = None if job else Sounds(target.name, os.path.join(live, COOKED) if live else '', game302, root, log)
         if target.name == 'editor':
             self.tfc = None
             self.cache_flags = OBJ_FLAGS        # the editor saves only the objects that it has to keep
@@ -355,6 +358,16 @@ class AssetPort(GraphPort):
         return i
 
     def fill(self):
+        self._fill_queue()
+        for i, node in self.layers.items():     # the nodes of a material can come before the material
+            e = self.dst.exports[i - 1]
+            start = tag_start(self.dst, e.data)
+            props, end = self.dst.props(e.data, start)
+            props = [q for q in props if q.name != 'Layer'] + [graph.wire(self.dst, 'Layer', 'ExpressionInput', node, 'RGB')]
+            e.data = e.data[:start] + self.dst.write_props(props) + e.data[end:]
+        self.layers.clear()
+
+    def _fill_queue(self):
         while self.queue:
             p, j, new, full = self.queue.pop()
             try:
@@ -455,8 +468,9 @@ class AssetPort(GraphPort):
             self.kept[path] = self._usable(p, r, path, cn, loose)
         if self.kept[path]:
             return self._import(cp, cn, path, p.outer_classes(r))
-        if cn in SOUNDS and not self.job and not self.to.locate(path, cn):
-            self.lost.setdefault((cn, path), '%s has no such sound.' % self._target_name())
+        if cn in SOUNDS and not self.job and not self.to.locate(path, cn) and not self.sounds.can(cn, path):
+            self.lost.setdefault((cn, path), '%s has no such sound.%s' % (
+                self._target_name(), ' The SDK builds sound banks only for 1.40.' if self.to.name == '3.02' else ''))
             return 0
         outers = p.outer_classes(r)
         if r < 0:
@@ -576,7 +590,8 @@ class AssetPort(GraphPort):
                 q.value = without_empty(q.value)
             out.append(q)
         if self.job and cls in native.MATERIALS:
-            self._connect(p, j, new, out)
+            self._connect(p, j, new, out, [(p.path_of(r), ref(r)) for r in dict.fromkeys(native.resource_textures(p, x.data[end:]))
+                                           if r and p.class_package_of(r)[1] == 'Texture2D'])
         elif self.job and cls.startswith('MaterialExpression') and not any(q.name == 'MaterialExpressionEditorX' for q in out):
             column = id(p), x.outer, 'Texture' in cls
             self.columns[column] += 1
@@ -589,7 +604,7 @@ class AssetPort(GraphPort):
             self.keys.append((key, where))
             self.resources.append((e, len(head), value_key(key)))
 
-    def _connect(self, p: Package, j: int, new: dict, props: list):
+    def _connect(self, p: Package, j: int, new: dict, props: list, textures: list):
         d, nodes = self.dst, []
 
         def add(cls: str, own: list) -> int:
@@ -601,7 +616,7 @@ class AssetPort(GraphPort):
             if cls != 'MaterialExpressionComment':
                 nodes.append(len(d.exports))
             return len(d.exports)
-        graph.connect(p, j, d, props, new, add)
+        self.layers.update({new[i]: node for i, node in graph.connect(p, j, d, props, new, add, textures).items()})
         if nodes:
             q = next(q for q in props if q.name == 'Expressions')
             n, = struct.unpack_from('<i', q.value)
@@ -665,6 +680,8 @@ class AssetPort(GraphPort):
         """The report, without the same line twice."""
         out = ['%s (%d times)' % (s, n) if n > 1 else s for s, n in sorted(self.ignored.items())]
         out += ['Not copied: %s %s. %s' % (c, p, why) for (c, p), why in sorted(self.lost.items())]
+        if self.sounds:
+            out += self.sounds.report + self.sounds.hints()
         return out + list(dict.fromkeys(self.report))
 
     def _load_with_materials(self, caches):

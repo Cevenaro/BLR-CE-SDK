@@ -18,7 +18,7 @@ from texport.net140 import Net140
 from texport.port import OBJ_FLAGS, PKG_OBJ_FLAGS, guid_cache
 from texport.upk import Export, Package, Prop
 
-from .build import DATA, MODES, BuildError
+from .build import DATA, MODES, PLAYLIST_NAMES, BuildError
 
 NET140 = os.path.join(DATA, 'net140.json.gz')
 REFRESH, REFRESH_NAME = os.path.join(DATA, 'refresh140.upk'), 'BlrSdkMapRefresh'
@@ -51,13 +51,16 @@ def map_info(name: str, stems, friendly: str, banner: str) -> str:
         if k in subs:
             lines += ['+%sStreamNames=%s' % (x, subs[k]) for x in lists]
             modes += modes140
-    lines += ['+SupportedGameModes=%s' % m for m in modes]
+    lines += ['+SupportedGameModes=%s' % m for m in modes or MODES['spawns'][1]]
     return '\r\n'.join(lines) + '\r\n'
 
 
-def playlist_modes(name: str, stems) -> list:
+def modes_of(name: str, stems, target: str = '3.02') -> list:
+    """The game modes of a map, from its sublevels. A map without a mode sublevel has its player starts in the main level."""
     subs = suffixes(name, stems)
-    return [m for k, (_, _, modes) in MODES.items() if k in subs for m in modes]
+    column = 1 if target == '1.40' else 2
+    modes = [m for k, row in MODES.items() if k in subs for m in row[column]] or MODES['spawns'][column]
+    return ['SND' if m == 'S+D' else m for m in modes]
 
 
 def banner_image(path: str | None, friendly: str) -> Image.Image:
@@ -147,7 +150,10 @@ def bundle_140(name: str, files: dict, out: str, bundle: str = '', friendly: str
     guids, stems = {}, []
     stock = Net140('', NET140).guids
     for stem, path in files.items():
-        shutil.copyfile(path, os.path.join(folder, os.path.basename(path)))
+        bank = path.lower().endswith('.bnk')
+        to = os.path.join(out, 'FoxGame', 'CookedPCConsole') if bank else folder     # the only folder with banks that the game reads
+        os.makedirs(to, exist_ok=True)
+        shutil.copyfile(path, os.path.join(to, os.path.basename(path)))
         if not path.lower().endswith('.upk'):
             continue
         stems.append(stem)
@@ -192,6 +198,10 @@ def manifest_140(bundle: str, folder: str, out: str, friendly: str, version: str
             packages.append({'file_name': f, 'package_name': stem, 'logical_name': stem[:-3] if stem.endswith('_SF') else stem,
                              'guid': p.guid.hex(), 'net_object_count': p.net_count or 0, 'sha256': digest,
                              'size': os.path.getsize(path)})
+    banks = os.path.join(out, 'FoxGame', 'CookedPCConsole')
+    for f in sorted(os.listdir(banks)) if os.path.isdir(banks) else ():
+        rel, path = 'FoxGame/CookedPCConsole/' + f, os.path.join(banks, f)
+        client_entries[rel], client_files[rel] = path, sha256_file(path)
     node_zip, client_zip = os.path.join(out, 'node-dlc.zip'), os.path.join(out, '%s-%s-client.zip' % (bundle.lower(), version))
     write_zip(node_zip, node_entries)
     write_zip(client_zip, client_entries)
@@ -222,15 +232,15 @@ def bundle_302(name: str, files: dict, out: str, friendly: str = '', version: st
         shutil.copyfile(path, os.path.join(cooked if is_tfc else maps, os.path.basename(path)))
         if not is_tfc:
             stems.append(stem)
-    modes = playlist_modes(name, stems) or ['TDM']
+    modes = modes_of(name, stems)
+    names = [PLAYLIST_NAMES.get(m, m) for m in modes]
     playlists = os.path.join(tree, 'Config', 'BLRevive', 'server_utils', 'playlists')
     os.makedirs(playlists)
     with open(os.path.join(playlists, name.lower() + '.json'), 'w', encoding='utf-8') as f:
-        json.dump([{'Map': name, 'GameMode': m, 'Properties': {}} for m in modes], f, indent=2)
-    blredit = {'TKOTH': 'KOTH', 'CP': 'DOM'}
+        json.dump([{'Map': name, 'GameMode': m, 'Properties': {}} for m in names], f, indent=2)
     with open(os.path.join(out, 'blredit-map.json'), 'w', encoding='utf-8') as f:
         json.dump([{'MapDisplayName': friendly, 'MapName': name, 'MagiCowName': friendly,
-                    'SupportedPlaylists': [blredit.get(m, m) for m in modes], 'Available': ['v302']}], f, indent=2)
+                    'SupportedPlaylists': names, 'Available': ['v302']}], f, indent=2)
     entries = {os.path.relpath(os.path.join(r, f), out).replace('\\', '/'): os.path.join(r, f)
                for r, _, fs in os.walk(tree) for f in fs}
     zip_path = os.path.join(out, '%s-%s-blr302.zip' % (name.lower(), version))
@@ -276,15 +286,16 @@ def install(tree: str, game: str, replace: bool = False) -> dict:
     return {'installed': len(todo), 'record': record}
 
 
-def uninstall(game: str, contains: str = '') -> dict:
-    """Removes the files that `install` recorded and that did not change since. `contains` limits the paths."""
+def uninstall(game: str, contains: str = '', only=None) -> dict:
+    """Removes the files that `install` recorded and that did not change since. `contains` limits the paths, `only` is a list
+    of paths."""
     record = os.path.join(game, 'FoxGame', 'blrsdk-installed.json')
     if not os.path.exists(record):
         return {'removed': 0, 'kept': []}
     known = json.load(open(record, encoding='utf-8'))
     removed, kept = 0, []
     for rel in sorted(known):
-        if contains.lower() not in rel.lower():
+        if contains.lower() not in rel.lower() or only is not None and rel not in only:
             continue
         path = os.path.join(game, rel)
         if os.path.exists(path):

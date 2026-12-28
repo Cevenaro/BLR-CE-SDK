@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import collections
 import math
+import os
 import struct
 
+from texport import texture
 from texport.types import Types
 from texport.upk import Package, Prop
 from texport.values import Unread, Values
@@ -26,9 +28,21 @@ RESULTS = {
     'LODData', 'StreamingLevels', 'NavigationPointList', 'NavigationPointListEnd', 'CoverList', 'CoverListEnd', 'PylonList',
     'PylonListEnd', 'NetObjects', 'ClientDestroyedActorContent', 'PrecomputedLightVolumeData', 'ObjectArchetype', 'Brush',
     'TemplateInstance', 'bPathsRebuilt', 'CrossLevelCoverGuidRefs', 'CoverGuidRefs', 'CoverIndexPairs', 'CoverIndexIdx',
-    'PersistentMapForcedObjects', 'bHasPathNodes', 'Attached', 'Touching', 'PackedGuid', 'LevelStreamingPersistent'}
+    'PersistentMapForcedObjects', 'CollisionComponents', 'bHasPathNodes', 'Attached', 'Touching', 'PackedGuid', 'LevelStreamingPersistent'}
 PLACEMENT = {'Translation', 'Rotation', 'Scale', 'Scale3D', 'AbsoluteTranslation', 'AbsoluteRotation', 'AbsoluteScale'}
+INNER = {'LightFunction', 'AnimNodeSequence'}       # objects of a component that the text can hold
+# Values of an instanced mesh that a single mesh does not have.
+INSTANCED = {'InstancingRandomSeed', 'bDontResolveInstancedLightmaps', 'bUsePerInstanceHitProxies', 'InstanceStartCullDistance',
+             'InstanceEndCullDistance'}
 TURN = 32768 / math.pi
+# The editor reads these from the block TerrainActorMembers.
+TERRAIN = ('MaxTesselationLevel', 'TesselationDistanceScale', 'CollisionTesselationLevel', 'NumPatchesX', 'NumPatchesY', 'MaxComponentSize',
+           'StaticLightingResolution', 'bIsOverridingLightResolution', 'bCastShadow', 'bForceDirectLightMap', 'bCastDynamicShadow',
+           'bBlockRigidBody', 'bAcceptsDynamicLights')
+TERRAIN_PARTS = TERRAIN + ('Layers', 'DecoLayers', 'TerrainComponents', 'NumSectionsX', 'NumSectionsY', 'NumVerticesX', 'NumVerticesY',
+                           'LightingChannels')
+# The import makes these from the data of the component.
+LANDSCAPE = ('HeightmapTexture', 'WeightmapTextures', 'WeightmapLayerAllocations', 'MaterialInstance')
 HIDDEN = 'EngineMaterials.RemoveSurfaceMaterial'     # the build leaves out a surface with this material
 
 
@@ -49,11 +63,17 @@ def turn_of(rows) -> tuple:
     size = [math.sqrt(sum(c * c for c in r)) or 1.0 for r in rows]
     x, y, z = ([c / s for c in r] for r, s in zip(rows, size))
     if x[0] * (y[1] * z[2] - y[2] * z[1]) - x[1] * (y[0] * z[2] - y[2] * z[0]) + x[2] * (y[0] * z[1] - y[1] * z[0]) < 0:
-        size[0], x = -size[0], [-c for c in x]
+        # A mirrored spotlight keeps its direction, because the direction is the first axis.
+        size[1], y = -size[1], [-c for c in y]
     pitch, yaw = math.atan2(x[2], math.hypot(x[0], x[1])), math.atan2(x[1], x[0])
     side = (-math.sin(yaw), math.cos(yaw), 0.0)
     roll = math.atan2(sum(a * b for a, b in zip(z, side)), sum(a * b for a, b in zip(y, side)))
     return [round(a * TURN) for a in (pitch, yaw, roll)], size
+
+
+def plain(q: Prop):
+    """The value of a bool, float or integer property"""
+    return int(q.bool) if q.type == 'BoolProperty' else struct.unpack('<f' if q.type == 'FloatProperty' else '<i', q.value)[0]
 
 
 def level_parts(p: Package, i: int) -> tuple:
@@ -219,6 +239,27 @@ class Model:
         return out
 
 
+class Terrain:
+    """The native data of a terrain: the heights, one byte for each point with the hidden quads, and the weights of the layers."""
+
+    def __init__(self, data: bytes):
+        n, = struct.unpack_from('<i', data)
+        self.heights = struct.unpack_from('<%dH' % n, data, 4)
+        o = 4 + 2 * n
+        self.info, o = self._bytes(data, o)
+        n, = struct.unpack_from('<i', data, o)
+        o += 4
+        self.alphas = []
+        for _ in range(n):
+            a, o = self._bytes(data, o)
+            self.alphas.append(a)
+
+    @staticmethod
+    def _bytes(data: bytes, o: int) -> tuple:
+        n, = struct.unpack_from('<i', data, o)
+        return data[o + 4:o + 4 + n], o + 4 + n
+
+
 class LevelText:
     """The actors of one map file as text."""
 
@@ -235,7 +276,7 @@ class LevelText:
         self.inside, self.twins = (), {}
 
     def _wanted(self, cls: str) -> bool:
-        return cls not in SKIPPED and cls != 'Terrain' and self.version.has_class(cls)
+        return cls not in SKIPPED and self.version.has_class(cls)
 
     def _collected(self, i: int) -> bool:
         """The component of the actor is in a collection, which writes the actor."""
@@ -350,8 +391,42 @@ class LevelText:
 
     def _child(self, depth: int, i: int, extra=()):
         cls = self.p.class_of(self.p.exports[i - 1])
-        if i in self.inside:
+        if i not in self.inside:
+            return
+        if cls == 'LandscapeComponent':
+            self._object(depth, i, skip=LANDSCAPE, extra=[self._landscape(i)])
+        elif cls != 'LandscapeHeightfieldCollisionComponent':       # the editor makes it from the heights
             self._object(depth, i, extra=extra)
+
+    # Landscapes
+
+    def _landscape(self, i: int) -> str:
+        """The heights, the normals and the layer weights of a landscape component."""
+        values = self._values([(self.p, i)])
+        one = lambda key: values[key, 0][-1][2]
+        side = plain(one('NumSubsections')) * (plain(one('SubsectionSizeQuads')) + 1)
+
+        def pixels(ref: int, shift: float) -> list:
+            raw, wide, tall, _ = texture.mip_bytes(self.p, self.p.exports[ref - 1], 0, os.path.dirname(self.p.path))
+            data = struct.unpack('<%dI' % (wide * tall), raw)
+            x, y = (int(wide * s + 0.5) for s in shift)
+            return [data[(y + k) * wide + x + n] for k in range(side) for n in range(side)]
+
+        heights = pixels(struct.unpack('<i', one('HeightmapTexture').value)[0], struct.unpack_from('<2f', one('HeightmapScaleBias').value, 8))
+        out = ['CustomProperties LandscapeHeightData', *('%x' % v for v in heights)]
+        q = one('WeightmapTextures')
+        maps = [pixels(r, (0, 0)) for r in struct.unpack_from('<%di' % struct.unpack_from('<i', q.value), q.value, 4)]
+        layers, o = [], 4
+        for _ in range(struct.unpack_from('<i', one('WeightmapLayerAllocations').value)[0]):
+            sub, o = self.p.props(one('WeightmapLayerAllocations').value, o)
+            got = {x.name: x for x in sub}
+            index, channel = (got[k].value[0] if k in got else 0 for k in ('WeightmapTextureIndex', 'WeightmapTextureChannel'))
+            layers.append((texture.name_value(self.p, got['LayerName']), index, channel))
+        out.append('LayerNum=%d' % len(layers))
+        for name, index, channel in layers:
+            out.append('LayerName=%s' % name)
+            out += ['%x' % (v >> (16, 8, 0, 24)[channel] & 255) for v in maps[index]]
+        return ' '.join(out)
 
     def _below(self, i: int) -> set:
         """The objects inside an actor that the text can hold."""
@@ -359,7 +434,7 @@ class LevelText:
         while todo:
             k = todo.pop()
             cls = self.p.class_of(self.p.exports[k - 1])
-            if (cls.endswith('Component') or cls.startswith('Distribution')) and self.version.has_class(cls):
+            if (cls.endswith('Component') or cls.startswith('Distribution') or cls in INNER) and self.version.has_class(cls):
                 out.add(k)
                 todo += self.p.inside.get(k, ())
         return out
@@ -377,6 +452,14 @@ class LevelText:
                       for k in self.inside if p.exports[k - 1].archetype}
         chain, _ = self._chain(p, i)
         values = self._values(chain)
+        # The import calculates the positions when it reads the sound, so the markers are in front of it.
+        marks = self._sound_marks(p.obj_name(i), values) if cls == 'AkAmbientSound' else []
+        for name, at, turn in marks:
+            self._begin('Note', name, 'Engine')
+            self.line(3, 'Location=' + vector(at))
+            self.line(3, 'Rotation=' + rotator(turn))
+            self.line(3, 'Text="A position of %s"' % p.obj_name(i))
+            self.line(2, 'End Actor')
         self._begin(cls, p.obj_name(i), p.path_of(e.class_ref).partition('.')[0])
         faces = self._brush_faces(values) if self.types.is_a(cls, 'Brush') else []
         model = 'Model_%d' % i
@@ -390,11 +473,98 @@ class LevelText:
         got = values.get(('CollisionComponent', 0))
         r = struct.unpack('<i', got[-1][2].value)[0] if got else 0
         solid = self._solid(self._values(self._chain(p, r)[0])) if r > 0 else ''
-        self._write(3, cls, values, ('BlockRigidBody',) if solid else ())
+        self._write(3, cls, values, ('BlockRigidBody',) if solid else ('MultiPositions',))
+        for k, (name, _, _) in enumerate(marks):
+            self.line(3, "PositionActors(%d)=Note'%s'" % (k, name))
         if solid:
             self.line(3, solid)
         self.line(2, 'End Actor')
         self.twins = {}
+
+    @staticmethod
+    def _sound_marks(owner: str, values: dict) -> list:
+        """[(name, location, rotation)] of the actors that give a sound its positions. The editor calculates MultiPositions from
+        these actors, in the axes of the sound engine: -X, Z, Y."""
+        if ('MultiPositions', 0) not in values:
+            return []
+        p, _, q = values['MultiPositions', 0][-1]
+        out, o = [], 4
+        for k in range(struct.unpack_from('<i', q.value)[0]):
+            props, o = p.props(q.value, o)
+            (x, z, y), (a, c, b) = ([*struct.unpack('<3f', v)] for v in (
+                next((s.value for s in props if s.name == name), bytes(12)) for name in ('Position', 'Direction')))
+            out.append(('%s_Position_%d' % (owner, k), (-x, y, z),
+                        (round(math.atan2(c, math.hypot(a, b)) * TURN), round(math.atan2(b, -a) * TURN), 0)))
+        return out
+
+    # Terrain
+
+    def _terrain(self, i: int):
+        p, name = self.p, self.p.obj_name(i)
+        self.inside = set()
+        values, native = self._values([(p, i)]), Terrain(parts(p, i)[1])
+        one = lambda key: values[key, 0][-1][2] if (key, 0) in values else None
+        size = [plain(one(k)) for k in ('NumVerticesX', 'NumVerticesY')]
+        if size[0] * size[1] != len(native.heights):
+            raise Unread('%s has %d heights for %d x %d points' % (name, len(native.heights), *size))
+        self.count['Terrain'] += 1
+        self.line(2, 'Begin Terrain Class=Terrain Name=' + name)
+        self.line(3, 'Begin TerrainActor Class=Terrain Name=' + name)
+        self._write(4, 'Terrain', values, TERRAIN_PARTS)
+        self.line(3, 'End TerrainActor')
+        self.line(3, 'Begin TerrainActorMembers')
+        for k in TERRAIN:
+            q = one(k)
+            if q:
+                self.line(4, '%s=%s' % (k, number(plain(q)) if q.type == 'FloatProperty' else plain(q)))
+        self.line(3, 'End TerrainActorMembers')
+        self.line(3, 'Begin TerrainHeight\tExporter=TerrainHeightMapExporterTextT3D')
+        self.line(4, 'Count=%d\tWidth=%d\tHeight=%d' % (len(native.heights), *size))
+        self._table(4, native.heights)
+        self.line(3, 'End TerrainHeight')
+        self.line(3, 'Begin TerrainInfoData')
+        self.line(4, 'Count=%d' % len(native.info))
+        self._table(4, native.info)
+        self.line(3, 'End TerrainInfoData')
+        layers = self._layers(p, one('Layers'))
+        self.line(3, 'Begin TerrainLayerData')
+        self.line(4, 'Count=%d' % len(layers))
+        for k, (setup, alpha, hidden) in enumerate(layers):
+            self.line(4, 'Begin TerrainLayer Index=%d Name=' % k)
+            self.line(5, 'Begin TerrainLayerSetup Name=' + setup)
+            self.line(5, 'End TerrainLayerSetup')
+            self.line(5, 'AlphaMapIndex=%d' % alpha)
+            self.line(5, 'Highlighted=0')
+            self.line(5, 'Hidden=%d' % hidden)
+            self.line(4, 'End TerrainLayer')
+        self.line(3, 'End TerrainLayerData')
+        self.line(3, 'Begin TerrainAlphaMapData')
+        self.line(4, 'Count=%d' % len(native.alphas))
+        for k, a in enumerate(native.alphas):
+            self.line(4, 'Begin AlphaMap Index=%d Count=%d' % (k, len(a)))
+            self._table(5, a)
+            self.line(4, 'End AlphaMap')
+        self.line(3, 'End TerrainAlphaMapData')
+        self.line(2, 'End Terrain')
+
+    def _layers(self, p: Package, q) -> list:
+        """[(layer setup in the editor, alpha map, hidden)]"""
+        out = []
+        n, o = (struct.unpack_from('<i', q.value)[0], 4) if q else (0, 0)
+        for _ in range(n):
+            sub, o = p.props(q.value, o)
+            got = {x.name: x for x in sub}
+            setup = self.ref(p, struct.unpack('<i', got['Setup'].value)[0]) if 'Setup' in got else ''
+            if setup:
+                out.append((setup.split("'")[1], plain(got['AlphaMapIndex']) if 'AlphaMapIndex' in got else -1,
+                            plain(got['Hidden']) if 'Hidden' in got else 0))
+            else:
+                self.lost['A terrain layer left out'] += 1
+        return out
+
+    def _table(self, depth: int, values):
+        for k in range(0, len(values), 8):
+            self.line(depth, '\t'.join('%d' % v for v in values[k:k + 8]))
 
     @staticmethod
     def _solid(component: dict) -> str:
@@ -444,9 +614,10 @@ class LevelText:
             texture = self.ref(self.p, material)
             texture = ' Texture=' + (texture.split("'")[1] if texture else HIDDEN)
             self.line(5, 'Begin Polygon%s Flags=%d Link=%d' % (texture, flags, surface))
-            a, b, c = corners[:3]
-            e, f = [b[k] - a[k] for k in range(3)], [c[k] - b[k] for k in range(3)]
-            turn = (e[1] * f[2] - e[2] * f[1]) * normal[0] + (e[2] * f[0] - e[0] * f[2]) * normal[1] + (e[0] * f[1] - e[1] * f[0]) * normal[2]
+            # All corners count, because the first three can lie on one line.
+            sides = [[x[k] - corners[0][k] for k in range(3)] for x in corners[1:]]
+            turn = sum((e[1] * f[2] - e[2] * f[1]) * normal[0] + (e[2] * f[0] - e[0] * f[2]) * normal[1] + (e[0] * f[1] - e[1] * f[0]) * normal[2]
+                       for e, f in zip(sides, sides[1:]))
             if u is None:
                 axis = max(range(3), key=lambda k: abs(normal[k]))
                 u, v = [(0, 1, 0), (1, 0, 0), (1, 0, 0)][axis], [(0, 0, -1), (0, 0, -1), (0, 1, 0)][axis]
@@ -514,25 +685,56 @@ class LevelText:
             else:
                 place = struct.unpack('<3f', last('Translation') or bytes(12))
                 turn, size = struct.unpack('<3i', last('Rotation') or bytes(12)), (1.0, 1.0, 1.0)
-            own = struct.unpack('<f', last('Scale') or struct.pack('<f', 1))[0]
-            scale = [a * b * own for a, b in zip(struct.unpack('<3f', last('Scale3D') or struct.pack('<3f', 1, 1, 1)), size)]
+            light = cls != 'StaticMeshComponent'
+            if not light:
+                own = struct.unpack('<f', last('Scale') or struct.pack('<f', 1))[0]
+                size = [a * b * own for a, b in zip(struct.unpack('<3f', last('Scale3D') or struct.pack('<3f', 1, 1, 1)), size)]
             name = self._name(p.obj_name(r), owner)
             self._begin(owner, name, default.partition('.')[0])
-            self.inside = {r}
-            self._object(3, r, default, PLACEMENT)
-            kind = 'StaticMeshComponent' if cls == 'StaticMeshComponent' else 'LightComponent'
+            self.inside = {r} | self._below(r)
+            kind = 'LightComponent' if light else 'StaticMeshComponent'
+            # The matrix of a light is the matrix of its actor, so the component keeps its own placement.
+            self._object(3, r, default, () if light else PLACEMENT)
             self.line(3, "%s=%s'%s'" % (kind, cls, p.obj_name(r)))
-            if kind == 'StaticMeshComponent':
+            if not light:
                 self.line(3, "CollisionComponent=%s'%s'" % (cls, p.obj_name(r)))
                 if self._solid(values):
                     self.line(3, self._solid(values))
             self.line(3, 'Location=' + vector(place))
-            if any(turn):
+            if any(turn) or light:      # a spotlight without a rotation points down
                 self.line(3, 'Rotation=' + rotator(turn))
-            if any(abs(s - 1) > 1e-5 for s in scale) and kind == 'StaticMeshComponent':
-                self.line(3, 'DrawScale3D=' + vector(scale))
+            if any(abs(s - 1) > 1e-5 for s in size):
+                self.line(3, 'DrawScale3D=' + vector(size))
             self.line(3, 'Tag="%s"' % owner)
             self.line(2, 'End Actor')
+
+    def _foliage(self, i: int):
+        """The text has no form for painted plants, so each plant becomes a mesh actor."""
+        p = self.p
+        for r in p.inside.get(i, ()):
+            if p.class_of(p.exports[r - 1]) != 'InstancedStaticMeshComponent':
+                continue
+            values, tail = self._values([(p, r)]), parts(p, r)[1]
+            # The list is the last block. Each instance has 80 bytes: the matrix and two lightmap positions.
+            at = next((o for o in range(len(tail) - 8) if struct.unpack_from('<ii', tail, o) == (80, (len(tail) - o - 8) / 80)), -1)
+            if at < 0 or ('StaticMesh', 0) not in values:
+                self.lost['Plants that are not readable'] += 1
+                continue
+            for k in range((len(tail) - at - 8) // 80):
+                m = struct.unpack_from('<16f', tail, at + 8 + 80 * k)
+                turn, size = turn_of((m[:3], m[4:7], m[8:11]))
+                name = self._name('Plant_%d' % self.count['Painted plants'], 'Plant')
+                self.count['Painted plants'] += 1
+                self._begin('StaticMeshActor', name, 'Engine')
+                self.line(3, "Begin Object Class=StaticMeshComponent Name=StaticMeshComponent0 ObjName=%s_SMC "
+                             "Archetype=StaticMeshComponent'Engine.Default__StaticMeshActor:StaticMeshComponent0'" % name)
+                self._write(4, 'StaticMeshComponent', values, INSTANCED)
+                self.line(3, 'End Object')
+                for s in ("StaticMeshComponent=StaticMeshComponent'%s_SMC'" % name, "CollisionComponent=StaticMeshComponent'%s_SMC'" % name,
+                          'Location=' + vector(m[12:15]), 'Rotation=' + rotator(turn), 'DrawScale3D=' + vector(size), 'Tag="Plant"',
+                          'Group="Plants"'):
+                    self.line(3, s)
+                self.line(2, 'End Actor')
 
     def _name(self, component: str, owner: str) -> str:
         name = component.replace('_SMC', '').replace('_LC', '')
@@ -569,8 +771,10 @@ class LevelText:
                 self.line(2, 'End Actor')
             elif cls in (MESHES, LIGHTS):
                 self._collection(i)
+            elif cls == 'InstancedFoliageActor':
+                self._foliage(i)
             elif i in self.written:
-                self._actor(i)
+                self._terrain(i) if cls == 'Terrain' else self._actor(i)
             elif cls != 'PrefabInstance' and not self._collected(i):
                 self.lost['%s left out' % cls] += 1
         self._geometry()

@@ -16,6 +16,25 @@ static UINT g_start;
 static HWND g_frame;
 static HANDLE g_taken;
 
+// The addresses in this file are those of the preferred load address. Windows can load the program at another one.
+static const ULONG_PTR kBase = 0x140000000;
+
+static BYTE *At(ULONG_PTR address)
+{
+	static BYTE *const base = (BYTE *)GetModuleHandleW(NULL);
+	return base + (address - kBase);
+}
+
+static bool Write(ULONG_PTR address, const void *bytes, size_t size)
+{
+	DWORD old;
+	if (!VirtualProtect(At(address), size, PAGE_EXECUTE_READWRITE, &old))
+		return false;
+	memcpy(At(address), bytes, size);
+	VirtualProtect(At(address), size, old, &old);
+	return FlushInstructionCache(GetCurrentProcess(), At(address), size) != 0;
+}
+
 // A material without its shaders compiles again and loses the look of the game. Imported packages keep the shaders in
 // "SeekFreeShaderCache" objects, and the editor loads those only with the whole package.
 namespace shaders
@@ -25,7 +44,7 @@ namespace shaders
 
 	static bool IsCache(int name)
 	{
-		const BYTE *entry = (*(BYTE ***)0x1453545C0)[name];
+		const BYTE *entry = (*(BYTE ***)At(0x1453545C0))[name];
 		return entry && !(entry[8] & 1) && !strncmp((const char *)entry + 0x14, "SeekFreeShaderCache", 19);
 	}
 
@@ -41,7 +60,7 @@ namespace shaders
 			BYTE *entry = *(BYTE **)(linker + 0x140) + i * 0x64;
 			if (*(BYTE **)(entry + 0x30) || !IsCache(*(int *)entry))
 				continue;
-			if (BYTE *cache = ((CreateExport)0x1401601B0)(linker, i)) {
+			if (BYTE *cache = ((CreateExport)At(0x1401601B0))(linker, i)) {
 				BYTE *archive = linker + 0x1C8;
 				(*(Preload **)archive)[4](archive, cache);
 			}
@@ -51,7 +70,7 @@ namespace shaders
 	template <ULONG_PTR Original> static void LoadFirst(BYTE *object)
 	{
 		Load(object);
-		((PostLoad)Original)(object);
+		((PostLoad)At(Original))(object);
 	}
 
 	// Gives a material instance the shaders of its switches. The editor makes the texture list again from the graph of the
@@ -60,11 +79,11 @@ namespace shaders
 	{
 		const BYTE *parent = *(BYTE **)(material + 0x77C + quality * 8);
 		if (flush || !parent || !*(int *)(resource + 0x10) || memcmp(switches, parent + 0x8C, 16))
-			return ((Permutation)0x1403E6DF0)(material, switches, resource, platform, quality, flush, dump);
+			return ((Permutation)At(0x1403E6DF0))(material, switches, resource, platform, quality, flush, dump);
 		// The switches stay on the parent during the search, because missing shaders compile here.
-		((void (*)(BYTE *, int *))0x1403DDEA0)(material, switches);
-		BOOL found = ((BOOL (*)(BYTE *, int *, int, int))0x140450140)(resource, switches, platform, quality);
-		((void (*)(BYTE *))0x1403DE070)(material);
+		((void (*)(BYTE *, int *))At(0x1403DDEA0))(material, switches);
+		BOOL found = ((BOOL (*)(BYTE *, int *, int, int))At(0x140450140))(resource, switches, platform, quality);
+		((void (*)(BYTE *))At(0x1403DE070))(material);
 		return found;
 	}
 
@@ -84,25 +103,164 @@ namespace shaders
 	static void Install()
 	{
 		for (const auto &c : kChanges)
-			if (((ULONG_PTR *)c.table)[c.entry] != c.original)
+			if (((BYTE **)At(c.table))[c.entry] != At(c.original))
 				return;
-		for (const auto &c : kChanges) {
-			void **entry = (void **)c.table + c.entry;
-			DWORD old;
-			if (VirtualProtect(entry, sizeof(*entry), PAGE_READWRITE, &old)) {
-				*entry = c.with;
-				VirtualProtect(entry, sizeof(*entry), old, &old);
-			}
+		for (const auto &c : kChanges)
+			Write(c.table + 8 * c.entry, &c.with, sizeof(c.with));
+	}
+}
+
+static bool FirstArgumentIs(const wchar_t *text)
+{
+	int count = 0;
+	bool same = false;
+	if (LPWSTR *args = CommandLineToArgvW(GetCommandLineW(), &count)) {
+		same = count > 1 && _wcsicmp(args[1], text) == 0;
+		LocalFree(args);
+	}
+	return same;
+}
+
+// The released program opens its window for every command line. A bake needs the cooker inside the same program.
+namespace cooker
+{
+	typedef int (*Entry)(HINSTANCE, HINSTANCE, char *, int);
+	struct String { wchar_t *text; int length, size; };
+
+	static const ULONG_PTR kEntry = 0x143624EB8;	// import of wxEntry
+	static const ULONG_PTR kFree = 0x143620600;		// unused end of a code section
+
+	// Runs the cooker in the place of the window. Returns the exit code.
+	static int Cook(HINSTANCE, HINSTANCE, char *, int)
+	{
+		std::wstring line = ((const wchar_t *(*)())At(0x1401674E0))();
+		if (((int (*)(void *))At(0x1423093F0))(At(0x14542ADD0)))	// FEngineLoop::Init
+			return 11;
+		BYTE *type = ((BYTE *(*)())At(0x141D64F30))();	// UCookPackagesCommandlet
+		if (!type)
+			return 12;
+		BYTE *cooker = ((BYTE *(*)(BYTE *, INT_PTR, ULONG64, ULONG64, void *, void *, void *, void *))At(0x142301C90))(
+			type, -1, 0, 0, NULL, NULL, NULL, NULL);
+		if (!cooker)
+			return 13;
+		void **table = *(void ***)cooker;
+		((void (*)(BYTE *))table[80])(cooker);
+		String text = { &line[0], (int)line.size() + 1, (int)line.size() + 1 };
+		return ((int (*)(BYTE *, String *))table[79])(cooker, &text);
+	}
+
+	// Without a graphics device, these objects of the editor are empty and a check stops the program. The changes leave the
+	// function at such a check.
+	static const struct { ULONG_PTR at; BYTE size, was[8], now[8]; } kGuards[] = {
+		{ 0x140F66188, 1, { 0x75 }, { 0xEB } },																// vertex declaration
+		{ 0x1421E736C, 6, { 0xFF, 0x15, 0x16, 0xA3, 0x43, 0x01 }, { 0xE9, 0xA1, 0x00, 0x00, 0x00, 0x90 } },	// the same in Direct3D 9
+		{ 0x1412869D3, 8, { 0xFF, 0x15, 0xAF, 0xAC, 0x39, 0x02, 0x85, 0xC0 },
+			{ 0x31, 0xC0, 0xE9, 0x1B, 0x0B, 0x00, 0x00, 0x90 } },											// vertices of a terrain
+		{ 0x141283274, 6, { 0xFF, 0x15, 0x0E, 0xE4, 0x39, 0x02 }, { 0xE9, 0xB6, 0x0C, 0x00, 0x00, 0x90 } },	// triangles of a terrain
+		{ 0x141289454, 6, { 0xFF, 0x15, 0x2E, 0x82, 0x39, 0x02 }, { 0xE9, 0x83, 0x0C, 0x00, 0x00, 0x90 } },
+	};
+
+	// Gives back no shader state for an empty vertex declaration.
+	static const BYTE kState[] = {
+		0x48, 0x83, 0x7D, 0x88, 0x00,				// cmp qword ptr [rbp-78h], 0
+		0x75, 0x18,									// jne full
+		0x48, 0x8B, 0x45, 0x90,						// mov rax, [rbp-70h]
+		0x48, 0x85, 0xC0,							// test rax, rax
+		0x74, 0x07,									// je leave
+		0x48, 0xC7, 0x00, 0x00, 0x00, 0x00, 0x00,	// mov qword ptr [rax], 0
+		0x45, 0x31, 0xFF,							// leave: xor r15d, r15d
+		0xE9, 0, 0, 0, 0,							// jmp 14102C200
+		0x44, 0x8B, 0x5D, 0xC0,						// full: mov r11d, [rbp-40h]
+		0x85, 0xDB,									// test ebx, ebx
+		0xE9, 0, 0, 0, 0							// jmp 14102BF37
+	};
+	static const ULONG_PTR kStateAt = 0x14102BF31;
+	static const BYTE kStateWas[] = { 0x44, 0x8B, 0x5D, 0xC0, 0x85, 0xDB };
+
+	static void Jump(BYTE *code, ULONG_PTR from, ULONG_PTR to)
+	{
+		*code = 0xE9;
+		*(int *)(code + 1) = (int)(to - from - 5);
+	}
+
+	static void Install()
+	{
+		for (const auto &g : kGuards)
+			if (!memcmp(At(g.at), g.was, g.size))
+				Write(g.at, g.now, g.size);
+
+		static const BYTE empty[sizeof(kState)] = {};
+		if (!memcmp(At(kStateAt), kStateWas, sizeof(kStateWas)) && !memcmp(At(kFree), empty, sizeof(empty))) {
+			BYTE code[sizeof(kState)], jump[] = { 0, 0, 0, 0, 0, 0x90 };
+			memcpy(code, kState, sizeof(code));
+			Jump(code + 26, kFree + 26, 0x14102C200);
+			Jump(code + 37, kFree + 37, 0x14102BF37);
+			Jump(jump, kStateAt, kFree);
+			if (Write(kFree, code, sizeof(code)))
+				Write(kStateAt, jump, sizeof(jump));
 		}
+
+		HMODULE wx = GetModuleHandleW(L"wxmsw28u_core_vc_custom_64.dll");
+		void *entry = wx ? (void *)GetProcAddress(wx, "?wxEntry@@YAHPEAUHINSTANCE__@@0PEADH@Z") : NULL;
+		if (entry && *(void **)At(kEntry) == entry && FirstArgumentIs(L"CookPackages")) {
+			Entry cook = Cook;
+			Write(kEntry, &cook, sizeof(cook));
+		}
+	}
+}
+
+// Faults of the editor itself.
+namespace faults
+{
+	// Closing a viewport deletes its input object but keeps the pointer. The exit closes each viewport again, deletes the
+	// object a second time and crashes in the memory allocator. The change clears the pointer.
+	static const BYTE kCloseWas[] = {
+		0x48, 0x8B, 0x8B, 0xBC, 0x00, 0x00, 0x00,	// mov rcx, [rbx+0BCh]
+		0xFF, 0x15, 0xCB, 0x9B, 0x3D, 0x01,			// call DestroyWindow
+		0x48, 0x8B, 0x8B, 0xCC, 0x00, 0x00, 0x00,	// mov rcx, [rbx+0CCh]
+		0xE8, 0x87, 0xAD, 0xE4, 0xFD				// call appFree
+	};
+	static const BYTE kCloseNow[] = {
+		0x48, 0x8B, 0xCF,							// mov rcx, rdi (the window)
+		0xFF, 0x15, 0xCF, 0x9B, 0x3D, 0x01,			// call DestroyWindow
+		0x48, 0x87, 0xAB, 0xCC, 0x00, 0x00, 0x00,	// xchg rbp, [rbx+0CCh] (rbp is 0)
+		0x48, 0x8B, 0xCD,							// mov rcx, rbp
+		0xE8, 0x88, 0xAD, 0xE4, 0xFD,				// call appFree
+		0x90
+	};
+
+	// The id of the hidden switch of a landscape material comes from memory without a value. After each load the material
+	// looks changed, and the editor asks for a new save of the map. The change gives the switch the id 0.
+	static const BYTE kSwitchWas[] = {
+		0x8B, 0x45, 0xB7, 0x89, 0x01,				// mov eax, [rbp-49h]; mov [rcx], eax
+		0x8B, 0x45, 0xBB, 0x89, 0x41, 0x04,			// the same for the other three parts of the id
+		0x8B, 0x45, 0xBF, 0x89, 0x41, 0x08,
+		0x8B, 0x45, 0xC3, 0x89, 0x41, 0x0C
+	};
+	static const BYTE kSwitchNow[] = {
+		0x4C, 0x89, 0x31,							// mov [rcx], r14 (r14 is 0)
+		0x4C, 0x89, 0x71, 0x08,						// mov [rcx+8], r14
+		0xEB, 0x0E,									// jmp over the rest
+		0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90
+	};
+
+	template <size_t Size> static void Change(ULONG_PTR at, const BYTE (&was)[Size], const BYTE (&now)[Size])
+	{
+		if (!memcmp(At(at), was, Size))
+			Write(at, now, Size);
+	}
+
+	static void Install()
+	{
+		Change(0x142248BA0, kCloseWas, kCloseNow);
+		Change(0x140442380, kSwitchWas, kSwitchNow);
 	}
 }
 
 // The addresses are right only for the released build.
 static bool IsKnownBuild()
 {
-	BYTE *base = (BYTE *)GetModuleHandleW(NULL);
-	if (base != (BYTE *)0x140000000)
-		return false;
+	BYTE *base = At(kBase);
 	return ((IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew))->FileHeader.TimeDateStamp == 0x5728DBD1;
 }
 
@@ -121,14 +279,8 @@ static bool IsEditor()
 	const wchar_t *name = wcsrchr(path, L'\\');
 	if (!name || _wcsicmp(name + 1, kEditor) != 0)
 		return false;
-	int count = 0;
-	bool editor = false;
-	if (LPWSTR *args = CommandLineToArgvW(GetCommandLineW(), &count)) {
-		// The same program runs the cooker and the other commandlets. Those have no window.
-		editor = count > 1 && _wcsicmp(args[1], L"editor") == 0;
-		LocalFree(args);
-	}
-	return editor;
+	// The program opens the editor window for every command line, except for the cooker.
+	return !FirstArgumentIs(L"CookPackages");
 }
 
 static void Report(const wchar_t *what, HRESULT hr)
@@ -251,8 +403,11 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, void *)
 	if (reason == DLL_PROCESS_ATTACH) {
 		g_self = self;
 		DisableThreadLibraryCalls(self);
-		if (IsKnownBuild())
+		if (IsKnownBuild()) {
 			shaders::Install();
+			cooker::Install();
+			faults::Install();
+		}
 		if (IsEditor()) {
 			if (HANDLE thread = CreateThread(NULL, 0, WaitForFrame, NULL, 0, NULL))
 				CloseHandle(thread);
