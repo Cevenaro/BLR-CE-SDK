@@ -5,6 +5,7 @@ import ctypes as C
 import ctypes.wintypes as W
 import json
 import os
+import re
 import socket
 import struct
 import threading
@@ -85,6 +86,7 @@ def free_mouse(pid: int):
 
 class Game:
     server = None       # the local server of this game
+    start_file = ''     # a file for this run only
 
     def __init__(self, exe: str, args: str, hidden: bool = False):
         self.exe, self.hidden = os.path.abspath(exe), hidden
@@ -176,14 +178,15 @@ class Game:
             k.WaitForSingleObject(self.handle, 10000)
         if self.server:
             self.server.stop()
+        if self.start_file and os.path.exists(self.start_file):
+            os.remove(self.start_file)
 
-    def keep_server(self):
-        """Ends the server when the player closes the game. The thread keeps this process alive until then."""
+    def stop_when_closed(self):
+        """Ends the server and removes the start file when the player closes the game. The thread keeps this process alive until then."""
         def wait():
             k.WaitForSingleObject(self.handle, 0xFFFFFFFF)
             self.stop()
-        if self.server:
-            threading.Thread(target=wait).start()
+        threading.Thread(target=wait).start()
 
 
 def is_running(folder: str) -> list:
@@ -202,11 +205,56 @@ def exe_of(game: str, target: str) -> str:
 
 
 START_FILE = 'blrsdk-play.txt'
-PLAYLIST = 'blrsdk-play'
+PLAY = 'blrsdk-play'
 
 
-def has_blrevive(game: str) -> bool:
-    return all(os.path.isfile(os.path.join(game, 'Binaries', 'Win32', f)) for f in ('DINPUT8.dll', os.path.join('Modules', 'server-utils.dll')))
+BLREVIVE = ('BLRevive.dll', 'DINPUT8.dll', os.path.join('Modules', 'server-utils.dll'))
+SERVER_SECONDS = 180
+
+
+def missing_blrevive(game: str) -> list:
+    return [f for f in BLREVIVE if not os.path.isfile(os.path.join(game, 'Binaries', 'Win32', f))]
+
+
+def server_settings(config: str) -> dict:
+    """The server settings of the player for one run. BLRevive loads only the modules in its settings file, and server-utils opens
+    the port of the server. `config`: the settings folder of BLRevive."""
+    modules = {}
+    for name in ('default-Server.json', 'default.json'):
+        try:
+            with open(os.path.join(config, name), encoding='utf-8-sig') as f:
+                found = json.load(f)['Modules']
+            if 'server-utils' in found:
+                modules = dict(found)
+                break
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    modules['server-utils'] = {}
+    return {'Logger': {'FilePath': PLAY + '.log', 'Level': 'info', 'Target': 'file'}, 'Modules': modules,
+            'Server': {'Enable': True, 'AuthenticateUsers': False}}
+
+
+def log_lines(log: str) -> tuple:
+    """(all lines, texts of the errors) of a BLRevive log."""
+    if not os.path.isfile(log):
+        return [], []
+    with open(log, encoding='utf-8', errors='replace') as f:
+        lines = f.read().splitlines()
+    return lines, [line.split(']', 3)[-1].strip() for line in lines if re.search(r'\[ *(error|critical) *\]', line)]
+
+
+def server_problem(log: str, ended: bool, seconds: float) -> str:
+    """Why the local 3.02 server did not answer, from its log."""
+    lines, errors = log_lines(log)
+    if ended:
+        why = 'The server closed after %d s.' % seconds
+    elif not lines:
+        why = 'BLRevive did not start. Install BLRevive again with BLREdit.'
+    elif not any('loaded module server-utils' in line for line in lines):
+        why = 'BLRevive did not load its module server-utils. Install the module again with BLREdit.'
+    else:
+        why = 'The server did not answer in %d s.' % seconds
+    return ' '.join([why] + [e.rstrip('.') + '.' for e in errors[-2:]] + (['The log is %s.' % log] if lines else []))
 
 
 def free_port() -> int:
@@ -222,36 +270,56 @@ def free_port() -> int:
 
 
 def start_server(game: str, name: str, mode: str, bots: int) -> tuple:
-    """Starts a 3.02 server on the hidden desktop and waits until it answers. Returns (server, port)."""
+    """Starts a 3.02 server on the hidden desktop and waits until it answers. Its settings and its playlist are files for this run
+    only. Returns (server, port)."""
     config = os.path.join(game, 'FoxGame', 'Config', 'BLRevive')
-    lists = os.path.join(config, 'server_utils', 'playlists')
-    os.makedirs(lists, exist_ok=True)
-    with open(os.path.join(lists, PLAYLIST + '.json'), 'w', encoding='utf-8') as f:
-        json.dump([{'Map': name, 'GameMode': PLAYLIST_NAMES.get(mode, mode), 'Properties': {'NumBots': bots, 'MaxBotCount': bots}}], f)
+    log = os.path.join(game, 'FoxGame', 'Logs', PLAY + '.log')
+    files = {os.path.join(config, PLAY + '.json'): server_settings(config),
+             os.path.join(config, 'server_utils', 'playlists', PLAY + '.json'):
+                 [{'Map': name, 'GameMode': PLAYLIST_NAMES.get(mode, mode), 'Properties': {'NumBots': bots, 'MaxBotCount': bots}}]}
     port = free_port()
-    url = 'server %s?Game=FoxGame.FoxGameMP_%s?ServerName=BLR_SDK?Port=%d?NumBots=%d?MaxPlayers=16?Playlist=%s' % (
-        name, mode, port, bots, PLAYLIST)
-    if os.path.isfile(os.path.join(config, 'default-Server.json')):
-        url += '?config=default-Server'
-    server, end = Game(exe_of(game, '3.02'), url, True), time.time() + 90
-    end_with_this_process(k, server.handle)
-    while server.alive() and time.time() < end:
-        with socket.socket() as s:
-            s.settimeout(1)
-            if s.connect_ex(('127.0.0.1', port)) == 0:
-                return server, port
-        time.sleep(.5)
-    server.stop()
-    raise BuildError('The local server of Blacklight 3.02 did not start with the map %s.' % name)
+    url = ('server %s?Game=FoxGame.FoxGameMP_%s?ServerName=BLR_SDK?Port=%d?NumBots=%d?MaxPlayers=16?Playlist=%s?config=%s'
+           '?blre.server.webserver.enable=true') % (name, mode, port, bots, PLAY, PLAY)
+    try:
+        for path, data in files.items():
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump(data, f)
+        if os.path.exists(log):
+            os.remove(log)
+        server, start = Game(exe_of(game, '3.02'), url, True), time.time()
+        end_with_this_process(k, server.handle)
+        while server.alive() and time.time() - start < SERVER_SECONDS:
+            with socket.socket() as s:
+                s.settimeout(1)
+                # The port opens after BLRevive read both files.
+                if s.connect_ex(('127.0.0.1', port)) == 0:
+                    return server, port
+            if any('server-utils' in e for e in log_lines(log)[1]):
+                break
+            time.sleep(.5)
+        ended = not server.alive()
+        server.stop()
+    finally:
+        for path in files:
+            if os.path.exists(path):
+                os.remove(path)
+    raise BuildError('The local server of Blacklight 3.02 did not start with the map %s. %s' % (
+        name, server_problem(log, ended, time.time() - start)))
 
 
 def start_map(game: str, target: str, name: str, mode: str = 'TDM', hidden: bool = False, width: int = 1280, height: int = 720,
               bots: int = 0, extra: str = '') -> Game:
     """Opens a map without a login. In 3.02, BLRevive loads the mode sublevels of a new map only on a server, so the game joins a
     local server."""
-    if target == '3.02' and has_blrevive(game):
+    if target == '3.02':
+        missing = missing_blrevive(game)
+        if missing:
+            raise BuildError('Blacklight 3.02 needs BLRevive to open a map. These files are not in %s: %s. Install BLRevive with BLREdit.' % (
+                os.path.join(game, 'Binaries', 'Win32'), ', '.join(missing)))
         server, port = start_server(game, name, mode, bots)
         try:
+            # BLRevive reads the player name up to the next question mark.
             g_ = Game(exe_of(game, target), '127.0.0.1:%d?Name=Player? -windowed -ResX=%d -ResY=%d %s%s' % (
                 port, width, height, extra, ' -nosound' if hidden else ''), hidden)
         except BaseException:
@@ -259,21 +327,25 @@ def start_map(game: str, target: str, name: str, mode: str = 'TDM', hidden: bool
             raise
         g_.server = server
         return g_
-    # BLRevive reads the player name up to the next question mark.
-    url = '%s?Game=FoxGame.FoxGameMP_%s?Name=Player%s' % (name, mode, '?' if target == '3.02' else '')
+    url = '%s?Game=FoxGame.FoxGameMP_%s?Name=Player' % (name, mode)
     if bots:
-        url = url.rstrip('?') + '?NumBots=%d' % bots
-    args = '-windowed -ResX=%d -ResY=%d %s' % (width, height, extra)
-    if target == '1.40':
-        # 1.40 ignores a map on the command line, but it runs a file of console commands.
-        with open(os.path.join(game, 'Binaries', START_FILE), 'w', encoding='latin-1') as f:
-            f.write('open %s\n' % url)
-        args += ' EXEC=' + START_FILE
-    else:
-        args = url + ' ' + args
-    if hidden:
-        args += ' -nosound'
-    return Game(exe_of(game, target), args, hidden)
+        url += '?NumBots=%d' % bots
+    # 1.40 ignores a map on the command line, but it runs a file of console commands.
+    start_file = os.path.join(game, 'Binaries', START_FILE)
+    with open(start_file, 'w', encoding='latin-1') as f:
+        f.write('open %s\n' % url)
+    g_ = Game(exe_of(game, target), '-windowed -ResX=%d -ResY=%d %s EXEC=%s%s' % (
+        width, height, extra, START_FILE, ' -nosound' if hidden else ''), hidden)
+    g_.start_file = start_file
+    return g_
+
+
+def remove_old_files(game: str):
+    """Removes the files that Play of version 1.1.1 and older left in a game."""
+    for path in (os.path.join(game, 'Binaries', START_FILE),
+                 os.path.join(game, 'FoxGame', 'Config', 'BLRevive', 'server_utils', 'playlists', PLAY + '.json')):
+        if os.path.exists(path):
+            os.remove(path)
 
 
 def crash_files(game: str) -> set:
@@ -288,13 +360,6 @@ def open_levels(pid: int) -> list:
     except psutil.Error:
         return []
     return sorted({os.path.splitext(os.path.basename(f))[0] for f in files if f.lower().endswith(('.upk', '.fmap'))}, key=str.lower)
-
-
-def remove_start_file(game: str):
-    """Removes the console commands that start_map wrote into the 1.40 game."""
-    path = os.path.join(game, 'Binaries', START_FILE)
-    if os.path.exists(path):
-        os.remove(path)
 
 
 def test_map(game: str, target: str, name: str, mode: str = 'TDM', seconds: int = 60, shots: str = '', bots: int = 0,
@@ -319,7 +384,6 @@ def test_map(game: str, target: str, name: str, mode: str = 'TDM', seconds: int 
         levels = open_levels(g_.pid) if alive else []
     finally:
         g_.stop()
-        remove_start_file(game)
     word = name.lower()
     return {'alive': alive, 'map_loaded': word in map(str.lower, levels),
             'levels': [n for n in levels if n.lower() == word or n.lower().startswith(word + '_')], 'exit_code': None if alive else code, 'windows': titles, 'pictures': pics,

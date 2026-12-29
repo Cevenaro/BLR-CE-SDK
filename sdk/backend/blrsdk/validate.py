@@ -5,7 +5,7 @@ import collections
 import os
 import struct
 
-from texport import material, terrain, texture
+from texport import material, native, terrain, texture
 from texport.net140 import tag_start
 from texport.shadercache import Cache
 from texport.upk import Package
@@ -80,6 +80,10 @@ def validate(path: str, env, tfc_dirs) -> dict:
                     found = cache, shaders
                 else:
                     bad.append('%s %s: no %s shaders' % (cls, where, DIRECTX[sm]))
+            if found and not cls.startswith('MaterialInstance'):
+                slots = found[0].texture_slots(found[1])
+                if slots and max(slots) >= len(native.resource_textures(p, e.data[end:])):
+                    bad.append('%s %s: no texture list, so it is white in the game' % (cls, where))
             values = material.texture_params(p, props) if found else {}
             if not all(values.values()):
                 used = set(found[0].texture_slots(found[1]).values()) & set(values)

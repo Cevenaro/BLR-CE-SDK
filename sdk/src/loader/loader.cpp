@@ -87,6 +87,46 @@ namespace shaders
 		return found;
 	}
 
+	static bool ReadsTextures(const BYTE *shaders)
+	{
+		// The numbers of 2D textures in the four kinds of shaders, and of cube textures.
+		for (int at : { 0x128, 0x138, 0x168, 0x198, 0x1C8 })
+			if (*(const int *)(shaders + at))
+				return true;
+		return false;
+	}
+
+	// Finds the shaders of a material. With stored shaders the editor also takes the stored texture list, and with an empty list
+	// the material is white. Without the mark for a valid list, the editor makes the list again from the graph.
+	static BOOL Prepare(BYTE *resource, int platform, int quality)
+	{
+		int switches[20] = {};
+		memcpy(switches, resource + 0x8C, 16);
+		((void *(*)(int))At(0x140556F30))(platform);	// loads the stored shaders
+		const BYTE *stored = ((const BYTE *(*)(int *, int))At(0x140E3A9D0))(switches, platform);
+		const BYTE *material = *(BYTE **)(resource + 0xD0);
+		bool graph = material && *(int *)(material + 0x7BC);
+		if (stored && graph && !*(int *)(resource + 0x10) && ReadsTextures(stored))
+			*(DWORD *)(resource + 0xBC) &= ~0x20;
+		return ((BOOL (*)(BYTE *, int, int))At(0x140453280))(resource, platform, quality);
+	}
+
+	static const ULONG_PTR kPrepareCall = 0x140418BF1;
+	static const ULONG_PTR kPrepareAt = 0x143620F00;	// unused end of a code section
+
+	static void InstallPrepare()
+	{
+		static const BYTE was[] = { 0xE8, 0x8A, 0xA6, 0x03, 0x00 }, empty[12] = {};	// call 140453280
+		if (memcmp(At(kPrepareCall), was, sizeof(was)) || memcmp(At(kPrepareAt), empty, sizeof(empty)))
+			return;
+		BYTE far_jump[12] = { 0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xE0 };	// mov rax, Prepare; jmp rax
+		BOOL (*prepare)(BYTE *, int, int) = Prepare;
+		memcpy(far_jump + 2, &prepare, sizeof(prepare));
+		int distance = (int)(kPrepareAt - kPrepareCall - 5);
+		if (Write(kPrepareAt, far_jump, sizeof(far_jump)))
+			Write(kPrepareCall + 1, &distance, sizeof(distance));
+	}
+
 	static const struct { ULONG_PTR table; int entry; ULONG_PTR original; void *with; } kChanges[] = {
 		// PostLoad of the material classes and of the two instance classes.
 		{ 0x1438ECAA0, 8, 0x140418E60, LoadFirst<0x140418E60> },
@@ -405,6 +445,7 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, void *)
 		DisableThreadLibraryCalls(self);
 		if (IsKnownBuild()) {
 			shaders::Install();
+			shaders::InstallPrepare();
 			cooker::Install();
 			faults::Install();
 		}

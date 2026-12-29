@@ -30,6 +30,8 @@ USES = {'maps': ('bUsedWithStaticLighting', 'bUsedWithInstancedMeshes'),
         'effects': ('bUsedWithParticleSprites', 'bUsedWithParticleSubUV', 'bUsedWithMeshParticles', 'bUsedWithBeamTrails'),
         'decals': ('bUsedWithDecals',)}
 MAX_SIZE = 4096
+# The editor compiles the inputs of a material in this order, and the shaders read the textures by their number in it.
+INPUT_ORDER = ('Normal', 'EmissiveColor', 'DiffuseColor', 'SpecularColor')
 
 
 class CreateError(Exception):
@@ -182,6 +184,7 @@ class NewPackage:
                   ('specular', specular, 'S', 'SpecularColor', 'ColorMaterialInput', 'Specular'),
                   ('normal', normal, 'N', 'Normal', 'VectorMaterialInput', 'Normal'),
                   ('glow', glow, 'E', 'EmissiveColor', 'ColorMaterialInput', 'Glow'))
+        samples = []        # (input, node, texture) of each connected texture
         for k, (use, path, end, target, kind, label) in enumerate(inputs):
             if not path:
                 continue
@@ -197,6 +200,8 @@ class NewPackage:
                 target = 'EmissiveColor'
             if target not in [q.name for q in props]:
                 props.append(self._input(target, kind, i, 'RGB'))
+                if blend != 'additive' or target != 'SpecularColor':
+                    samples.append((target, i, tex))
             if use == 'colour' and clear:
                 props.append(self._input('OpacityMask' if blend == 'masked' else 'Opacity', 'ScalarMaterialInput', i, 'A'))
         if clear:
@@ -213,8 +218,21 @@ class NewPackage:
             props += [Prop(n, 'BoolProperty', 0, b'', '', True) for n in USES[u]]
         props.append(Prop('Expressions', 'ArrayProperty', 0, struct.pack('<%di' % (len(nodes) + 1), len(nodes), *nodes)))
         # The editor compiles a material with an unknown Id when it loads the package.
-        p.exports[mat - 1].data = (struct.pack('<i', -1) + p.write_props(props) + struct.pack('<4i', 1, 0, 0, 0) + uuid.uuid4().bytes + bytes(52))
+        p.exports[mat - 1].data = struct.pack('<i', -1) + p.write_props(props) + self._resource(samples, coords, tiling)
         return mat
+
+    @staticmethod
+    def _resource(samples: list, coords: int, tiling: float) -> bytes:
+        """The compiled data of a material: its Id, its texture list and the scale of each texture for the streaming. With an empty
+        list the material is white as soon as the editor has its shaders."""
+        order = sorted(samples, key=lambda s: INPUT_ORDER.index(s[0]))
+        textures = list(dict.fromkeys(tex for _, _, tex in order))
+        nodes = ([(coords, 0)] if coords else []) + [(node, 1) for _, node, _ in order]     # with the number of nodes below each
+        out = struct.pack('<3i', 1, 0, len(nodes)) + b''.join(struct.pack('<2i', *n) for n in nodes)
+        out += struct.pack('<i', 1) + uuid.uuid4().bytes + struct.pack('<2i', 1, len(textures))
+        out += b''.join(struct.pack('<i', tex) for tex in textures) + bytes(24) + struct.pack('<i', len(samples))
+        out += b''.join(struct.pack('<iiff', 0, textures.index(tex), tiling, tiling) for _, _, tex in samples)
+        return out + bytes(16)
 
     def save(self, path: str) -> dict:
         p = self.p

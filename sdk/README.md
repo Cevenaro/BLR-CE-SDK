@@ -18,7 +18,7 @@ The SDK does not change the files of the editor. It never changes the shader cac
 1. Close the editor.
 2. Extract the zip into the folder of the community editor. This is the folder with `Binaries`, `Engine` and `FoxGame`.
 3. Start the editor. After some seconds, the menu bar has the entry **BLR SDK**.
-4. Open **BLR SDK > Settings** and check the folders of the games.
+4. Open **BLR SDK > Settings** and check the folders of the games. Select the folder with `Binaries` and `FoxGame`. In some copies of 1.40 this is the folder `Live`.
 
 You need the folder of a game for its bakes. Without the folder, the menu rows for this game are grey.
 
@@ -50,7 +50,9 @@ One bake contains all game modes of the map. Each mode needs its sublevel, for e
 | `_Netwar` | EOTS, only in 1.40 |
 | `_PL` | PL, only in 1.40 |
 
-`_Audio` and `_Pathing` load in every mode. **Play mode** on the Maps page sets only the mode that **Play** starts. In 3.02, **Play** starts a local BLRevive server and joins it. The server ends when you close the game.
+`_Audio` and `_Pathing` load in every mode. **Play mode** on the Maps page sets only the mode that **Play** starts.
+
+In 3.02, **Play** starts a local BLRevive server and joins it. The server ends when you close the game. This needs BLRevive with its module `server-utils` in the game folder. The SDK does not contain BLRevive: install it with [BLREdit](https://github.com/HALOMAXX/BLREdit/releases). Your BLRevive settings do not change. The SDK writes its own settings file for the server and deletes it as soon as the server runs.
 
 A 3.02 server skips these map names in a playlist: Alley, COMP_HeavyMetal, COMP_Nuken, COMP_Piledriver, COMP_Vortex, Dropzone, Dropzone2, Nuken, OffShore and Slumlord. Save such a map under another name.
 

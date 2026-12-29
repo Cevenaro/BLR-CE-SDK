@@ -345,7 +345,7 @@ class Service:
         """Removes the files that the SDK copied into the game folder."""
         from . import bundle, play
         if not contains:
-            play.remove_start_file(self.settings.game(target))
+            play.remove_old_files(self.settings.game(target))
         return bundle.uninstall(self.settings.game(target), contains)
 
     def installed(self, target: str) -> list:

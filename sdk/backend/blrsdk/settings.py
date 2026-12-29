@@ -26,11 +26,27 @@ def problem(folder: str, target: str) -> str:
         return 'The folder %s does not exist.' % folder
     exe = GAMES[target][1]
     if not os.path.exists(os.path.join(folder, exe)):
-        return '%s has no %s, so it is not a Blacklight %s folder.' % (folder, exe, target)
+        return ('%s has no %s, so it is not a Blacklight %s folder. Select the folder that contains Binaries and FoxGame.'
+                % (folder, exe, target))
     for n in SHADER_CACHES:
         if not os.path.exists(os.path.join(folder, COOKED, n)):
             return '%s has no %s. Repair the game first.' % (folder, os.path.join(COOKED, n))
     return ''
+
+
+def root_of(folder: str, exe: str) -> str:
+    """The folder that contains `exe`, for a selected folder that is up to three levels too deep or one level too high."""
+    if not folder or not os.path.isdir(folder):
+        return folder
+    near, d = [folder], os.path.normpath(folder)
+    for _ in range(3):
+        d = os.path.dirname(d)
+        near.append(d)
+    try:
+        near += sorted(e.path for e in os.scandir(folder) if e.is_dir())
+    except OSError:
+        pass
+    return next((os.path.normpath(n) for n in near if os.path.isfile(os.path.join(n, exe))), folder)
 
 
 def steam_libraries() -> list:
@@ -83,11 +99,16 @@ class Settings:
         try:
             with open(self.path, encoding='utf-8') as f:
                 self.data.update({k: v for k, v in json.load(f).items() if isinstance(v, (str, bool, int, dict, list))})
+            self._correct()
         except FileNotFoundError:
             self._detect()
             self.save()
         except ValueError as ex:
             raise SettingsError('%s is damaged: %s' % (self.path, ex)) from ex
+
+    def _correct(self):
+        for key, exe in (('editor', EDITOR_EXE), *GAMES.values()):
+            self.data[key] = root_of(self.data[key], exe)
 
     def _detect(self):
         # The SDK folder is inside the editor folder.
@@ -110,6 +131,7 @@ class Settings:
             if k not in self.data:
                 raise SettingsError('There is no setting %s' % k)
             self.data[k] = os.path.normpath(v) if v and isinstance(v, str) else v
+        self._correct()
         self.save()
 
     @property

@@ -165,7 +165,7 @@ def play_map(s: Settings, name: str, target: str, mode: str = '', bots: int = 0,
     mode = play_mode(s, name, target, mode)
     r = install(s, name, target)
     g = play.start_map(s.game(target), target, name, mode, width=width, height=height, bots=bots)
-    g.keep_server()
+    g.stop_when_closed()
     return dict(r, pid=g.pid, map=name, target=target, mode=mode)
 
 
