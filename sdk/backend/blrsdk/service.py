@@ -277,15 +277,19 @@ class Service:
     # Maps
 
     def maps(self) -> list:
-        """The maps of the editor, with the last bake for each game."""
+        """The maps of the editor, with the last bake for each game. `in_game` for each game: yes, old or empty."""
+        from . import bundle
         out = workflow.maps(self.settings.editor)
+        games = {t: self.settings.game(t) for t in workflow.TARGETS if not self.settings.problem(t)}
+        known = {t: bundle.read_record(g) for t, g in games.items()}
         for m in out:
-            m['builds'] = {}
+            m['builds'], m['in_game'] = {}, {t: workflow.in_game(self.settings, m['name'], t, g, known[t]) for t, g in games.items()}
             for t in workflow.TARGETS:
                 b = workflow.last_build(self.settings, m['name'], t)
                 if b:
                     done = os.path.getmtime(os.path.join(b['folder'], workflow.RESULT))
-                    m['builds'][t] = {'time': b['time'], 'problems': len(b['problems']), 'old': done < m['time'], 'folder': b['folder']}
+                    m['builds'][t] = {'time': b['time'], 'problems': len(b['problems']), 'old': done < m['time'], 'folder': b['folder'],
+                                      'zip': workflow.zip_of(b)}
         return out
 
     def game_maps(self, source: str) -> list:
@@ -340,6 +344,10 @@ class Service:
     def install(self, map: str, target: str) -> dict:
         """Copies a baked map into the game folder."""
         return workflow.install(self.settings, map, target)
+
+    def remove(self, map: str, target: str) -> dict:
+        """Takes one baked map out of the game folder."""
+        return workflow.remove(self.settings, map, target)
 
     def uninstall(self, target: str, contains: str = '') -> dict:
         """Removes the files that the SDK copied into the game folder."""

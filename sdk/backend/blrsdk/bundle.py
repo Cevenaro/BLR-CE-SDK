@@ -252,6 +252,40 @@ RUNNING = ('foxgame-win32-shipping.exe', 'blr.exe', 'blredit.exe')
 
 
 ORIGINALS = 'FoxGame/blrsdk-originals'
+RECORD = 'FoxGame/blrsdk-installed.json'
+
+
+def read_record(game: str) -> dict:
+    """{path: hash} of the files that the SDK copied into a game."""
+    path = os.path.join(game, RECORD)
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding='utf-8') as f:
+        return json.load(f)
+
+
+def write_record(game: str, known: dict):
+    path = os.path.join(game, RECORD)
+    with open(path + '.new', 'w', encoding='utf-8') as f:
+        json.dump(known, f, indent=1, sort_keys=True)
+    os.replace(path + '.new', path)
+
+
+def tree_files(tree: str) -> dict:
+    """{path in the game folder: file} of a built FoxGame tree."""
+    root = os.path.dirname(tree)
+    return {os.path.relpath(os.path.join(r, f), root).replace('\\', '/'): os.path.join(r, f) for r, _, fs in os.walk(tree) for f in fs}
+
+
+def map_folder(name: str, target: str) -> str:
+    """The folder of a baked map in the game of version `target`."""
+    return 'FoxGame/DLC/PCConsole/%s/' % safe_name(name + 'DLC') if target == '1.40' else 'FoxGame/CookedPCConsole/Maps/%s/' % name
+
+
+def map_files(name: str, target: str, known, tree: str) -> set:
+    """The files of one map among the recorded files `known`, from its last bake and from earlier ones."""
+    last, folder = tree_files(tree), map_folder(name, target).lower()
+    return {f for f in known if f in last or f.lower().startswith(folder)}
 
 
 def install(tree: str, game: str, replace: bool = False) -> dict:
@@ -260,60 +294,61 @@ def install(tree: str, game: str, replace: bool = False) -> dict:
     the uninstall."""
     if not os.path.isdir(os.path.join(game, 'FoxGame')):
         raise BuildError('%s is not a game folder' % game)
-    record = os.path.join(game, 'FoxGame', 'blrsdk-installed.json')
-    known = json.load(open(record, encoding='utf-8')) if os.path.exists(record) else {}
-    root = os.path.dirname(tree)
-    todo = []
-    for r, _, fs in os.walk(tree):
-        for f in fs:
-            src = os.path.join(r, f)
-            rel = os.path.relpath(src, root).replace('\\', '/')
-            if os.path.exists(os.path.join(game, rel)) and rel not in known and not replace:
-                raise BuildError('%s is already in the game and is not an SDK file' % rel)
-            todo.append((src, rel))
-    for src, rel in todo:
+    known, todo = read_record(game), tree_files(tree)
+    there = {rel for rel in todo if os.path.exists(os.path.join(game, rel))}
+    for rel in sorted(there - set(known)):
+        if not replace:
+            raise BuildError('%s is already in the game and is not an SDK file' % rel)
+    sizes = {rel: os.path.getsize(src) for rel, src in todo.items()}
+    need, free = sum(n for rel, n in sizes.items() if rel not in there) + max(sizes.values(), default=0), shutil.disk_usage(game).free
+    if free < need:
+        raise BuildError('The disk of the game has %d MB free. The files need %d MB.' % (free >> 20, (need >> 20) + 1))
+    for rel, src in todo.items():
         dst = os.path.join(game, rel)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
-        shutil.copyfile(src, dst + '.new')
-        if os.path.exists(dst) and rel not in known:
+        if rel in there and rel not in known:
             keep = os.path.join(game, ORIGINALS, rel)
             os.makedirs(os.path.dirname(keep), exist_ok=True)
             os.replace(dst, keep)
-        os.replace(dst + '.new', dst)
-        known[rel] = sha256_file(dst)
-    with open(record, 'w', encoding='utf-8') as f:
-        json.dump(known, f, indent=1, sort_keys=True)
-    return {'installed': len(todo), 'record': record}
+        # The user can stop the copy at any time, so the record has each file before the copy.
+        known[rel] = sha256_file(src)
+        write_record(game, known)
+        try:
+            shutil.copyfile(src, dst + '.new')
+            os.replace(dst + '.new', dst)
+        finally:
+            if os.path.exists(dst + '.new'):
+                os.remove(dst + '.new')
+    return {'installed': len(todo), 'record': os.path.join(game, RECORD)}
 
 
 def uninstall(game: str, contains: str = '', only=None) -> dict:
     """Removes the files that `install` recorded and that did not change since. `contains` limits the paths, `only` is a list
     of paths."""
-    record = os.path.join(game, 'FoxGame', 'blrsdk-installed.json')
-    if not os.path.exists(record):
+    record, known = os.path.join(game, RECORD), read_record(game)
+    if not known:
         return {'removed': 0, 'kept': []}
-    known = json.load(open(record, encoding='utf-8'))
     removed, kept = 0, []
     for rel in sorted(known):
         if contains.lower() not in rel.lower() or only is not None and rel not in only:
             continue
         path = os.path.join(game, rel)
+        if os.path.exists(path + '.new'):
+            os.remove(path + '.new')        # from a copy that the user stopped
         if os.path.exists(path):
             if sha256_file(path) != known[rel]:
                 kept.append(rel)
                 continue
             os.remove(path)
             removed += 1
-            keep = os.path.join(game, ORIGINALS, rel)
-            if os.path.exists(keep):
-                os.replace(keep, path)
-            folder = os.path.dirname(path)
-            if not os.listdir(folder):
-                os.rmdir(folder)
+        keep, folder = os.path.join(game, ORIGINALS, rel), os.path.dirname(path)
+        if os.path.exists(keep):
+            os.replace(keep, path)
+        if os.path.isdir(folder) and not os.listdir(folder):
+            os.rmdir(folder)
         del known[rel]
     if known:
-        with open(record, 'w', encoding='utf-8') as f:
-            json.dump(known, f, indent=1, sort_keys=True)
+        write_record(game, known)
     else:
         os.remove(record)
     for folder, _, _ in os.walk(os.path.join(game, ORIGINALS), topdown=False):

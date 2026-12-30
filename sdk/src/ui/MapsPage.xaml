@@ -66,11 +66,11 @@
                 <TextBlock Text="1.40" VerticalAlignment="Center" Margin="0,0,12,0" />
                 <Button x:Name="Bake140" Grid.Column="1" Content="Bake" Tag="1.40" Click="OnBake" Margin="0,3,6,3" />
                 <Button x:Name="Play140" Grid.Column="2" Content="Play" Tag="1.40" Click="OnPlay" Margin="0,3,6,3" />
-                <Button Grid.Column="3" Content="Open folder" Tag="1.40" Click="OnFolder" Margin="0,3,6,3" />
+                <Button x:Name="Folder140" Grid.Column="3" Content="Open folder" Tag="1.40" Click="OnFolder" Margin="0,3,6,3" />
                 <TextBlock Grid.Row="1" Text="3.02" VerticalAlignment="Center" Margin="0,0,12,0" />
                 <Button x:Name="Bake302" Grid.Row="1" Grid.Column="1" Content="Bake" Tag="3.02" Click="OnBake" Margin="0,3,6,3" />
                 <Button x:Name="Play302" Grid.Row="1" Grid.Column="2" Content="Play" Tag="3.02" Click="OnPlay" Margin="0,3,6,3" />
-                <Button Grid.Row="1" Grid.Column="3" Content="Open folder" Tag="3.02" Click="OnFolder" Margin="0,3,6,3" />
+                <Button x:Name="Folder302" Grid.Row="1" Grid.Column="3" Content="Open folder" Tag="3.02" Click="OnFolder" Margin="0,3,6,3" />
                 <Button x:Name="BakeBoth" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="3" Content="Bake for both games" Tag="1.40 3.02"
                         Click="OnBake" Margin="0,3,6,3" />
                 <Button x:Name="OpenMap" Grid.Row="2" Grid.Column="4" Content="Open in the editor" Click="OnOpen" HorizontalAlignment="Left" Margin="0,3,6,3" />
@@ -83,6 +83,30 @@
                 </StackPanel>
             </Grid>
             <TextBlock x:Name="ModeNote" DockPanel.Dock="Top" TextWrapping="Wrap" Margin="0,4,0,0" Foreground="{StaticResource Dim}" />
+            <TextBlock x:Name="FilesTitle" DockPanel.Dock="Top" Style="{StaticResource Title}" Text="Your baked map" Margin="0,12,0,4" />
+            <Grid DockPanel.Dock="Top" x:Name="Files">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="32" />
+                    <RowDefinition Height="32" />
+                </Grid.RowDefinitions>
+                <TextBlock Text="1.40" VerticalAlignment="Center" Margin="0,0,12,0" />
+                <Button x:Name="Add140" Grid.Column="1" Content="Add to my game" Tag="1.40" Click="OnAdd" Margin="0,3,6,3" ToolTipService.ShowOnDisabled="True" />
+                <Button x:Name="Remove140" Grid.Column="2" Content="Remove" Tag="1.40" Click="OnRemove" Margin="0,3,6,3" ToolTipService.ShowOnDisabled="True" />
+                <Button x:Name="Zip140" Grid.Column="3" Content="Show the zip" Tag="1.40" Click="OnZip" Margin="0,3,6,3" ToolTipService.ShowOnDisabled="True" />
+                <TextBlock x:Name="InGame140" Grid.Column="4" Style="{StaticResource Hint}" VerticalAlignment="Center" />
+                <TextBlock Grid.Row="1" Text="3.02" VerticalAlignment="Center" Margin="0,0,12,0" />
+                <Button x:Name="Add302" Grid.Column="1" Grid.Row="1" Content="Add to my game" Tag="3.02" Click="OnAdd" Margin="0,3,6,3" ToolTipService.ShowOnDisabled="True" />
+                <Button x:Name="Remove302" Grid.Column="2" Grid.Row="1" Content="Remove" Tag="3.02" Click="OnRemove" Margin="0,3,6,3" ToolTipService.ShowOnDisabled="True" />
+                <Button x:Name="Zip302" Grid.Column="3" Grid.Row="1" Content="Show the zip" Tag="3.02" Click="OnZip" Margin="0,3,6,3" ToolTipService.ShowOnDisabled="True" />
+                <TextBlock x:Name="InGame302" Grid.Row="1" Grid.Column="4" Style="{StaticResource Hint}" VerticalAlignment="Center" />
+            </Grid>
             <TextBlock x:Name="ReportTitle" DockPanel.Dock="Top" Style="{StaticResource Title}" Text="Report of the last bake" Margin="0,12,0,4" />
             <TextBox x:Name="Report" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Consolas" FontSize="11"
                      VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" />

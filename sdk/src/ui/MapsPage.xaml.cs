@@ -44,6 +44,7 @@ namespace BlrSdk
             SourceBox.SelectedIndex = 0;
             OpenMap.IsEnabled = ContentLink.IsInEditor;
             Actions.IsEnabled = false;
+            ShowFiles(null);
         }
 
         public async void Shown()
@@ -77,7 +78,7 @@ namespace BlrSdk
             Visibility on = Visibility.Visible, off = Visibility.Collapsed;
             Games.Visibility = GameActions.Visibility = game ? on : off;
             GameShaders.Visibility = Source == "3.02" ? on : off;
-            List.Visibility = Actions.Visibility = game ? off : on;
+            List.Visibility = Actions.Visibility = ModeNote.Visibility = FilesTitle.Visibility = Files.Visibility = game ? off : on;
             SourceHint.Text = game ? "Finished maps of the game. The SDK makes an editable level from one."
                 : "Maps in the folder Content\\Maps. A bake cooks the saved map file, converts it for the game and checks the result.";
             ReportTitle.Text = game ? "The new level" : "Report of the last bake";
@@ -290,10 +291,38 @@ namespace BlrSdk
             return n == 0 ? "OK, " + b.Text("time") : n + " problems";
         }
 
+        private static void Allow(Button button, string why, string help)
+        {
+            button.IsEnabled = why == null;
+            button.ToolTip = why ?? help;
+        }
+
+        /// <summary>Allows only what the last bake of the map and the installed games make possible.</summary>
+        private void ShowFiles(Row row)
+        {
+            foreach (string t in Paths.Targets)
+            {
+                string n = t.Replace(".", ""), game = "Blacklight " + t;
+                object b = row?.Data.Get("builds").Get(t);
+                string state = row?.Data.Get("in_game").Text(t) ?? "";
+                string noBake = row == null ? "Select a map first." : b == null ? "Bake the map for " + t + " first." : null;
+                string noGame = Paths.HasGame(t) ? null : "The folder of " + game + " is not set. Select it on the Settings page.";
+                Allow((Button)FindName("Add" + n), noGame ?? noBake, (b.Flag("old") ? "The map changed after the bake. Bakes it again, then copies it into "
+                    : "Copies the " + t + " bake into ") + Paths.Setting(t == "1.40" ? "game140" : "game302"));
+                Allow((Button)FindName("Remove" + n), noGame ?? (row == null ? noBake : state == "" ? "The map is not in your game." : null), "Takes the map out of " + game + ". The bake stays here.");
+                Allow((Button)FindName("Zip" + n), noBake ?? (b.Text("zip") == "" ? "The zip is missing. Bake the map again." : null),
+                    "Marks the zip for other players. They extract it into their folder of " + game + ".");
+                ((Button)FindName("Folder" + n)).IsEnabled = noBake == null;
+                ((TextBlock)FindName("InGame" + n)).Text = noGame != null ? "No game folder" : row == null ? "" :
+                    state == "yes" ? "In your game" : state == "old" ? "In your game, not up to date" : "Not in your game";
+            }
+        }
+
         private async void OnSelect(object sender, SelectionChangedEventArgs e)
         {
             var row = List.SelectedItem as Row;
             Actions.IsEnabled = row != null;
+            ShowFiles(row);
             Report.Text = "";
             if (row == null)
                 return;
@@ -340,6 +369,54 @@ namespace BlrSdk
                 window.Log("The map has no bake for this game.");
         }
 
+        private void OnZip(object sender, RoutedEventArgs e)
+        {
+            string target = (string)((Button)sender).Tag, zip = ((Row)List.SelectedItem).Data.Get("builds").Get(target).Text("zip");
+            if (!File.Exists(zip))
+            {
+                window.Log("The zip is missing. Bake the map again.");
+                return;
+            }
+            Process.Start("explorer.exe", "/select,\"" + zip + "\"");
+            window.Log("Send " + Path.GetFileName(zip) + " to the other players. They extract it into their folder of Blacklight " + target +
+                ", the folder with Binaries and FoxGame. The server needs the same files.");
+        }
+
+        private async void OnAdd(object sender, RoutedEventArgs e)
+        {
+            var row = (Row)List.SelectedItem;
+            string target = (string)((Button)sender).Tag;
+            if (!await HasNewBake(row, target))
+                return;
+            object r = await window.Run("Adding " + row.Name + " to Blacklight " + target, "install", Args.Of("map", row.Name, "target", target));
+            if (r != null)
+                window.Log(row.Name + " is now in " + Paths.Setting(target == "1.40" ? "game140" : "game302") + ". Press \"Play\" to start it.");
+            await Load(row.Name);
+        }
+
+        private async void OnRemove(object sender, RoutedEventArgs e)
+        {
+            string map = ((Row)List.SelectedItem).Name, target = (string)((Button)sender).Tag;
+            object r = await window.Run("Removing " + map + " from Blacklight " + target, "remove", Args.Of("map", map, "target", target));
+            if (r != null)
+            {
+                window.Log(map + " is no longer in Blacklight " + target + ". The bake is still here.");
+                foreach (string f in r.Items("kept").Select(Convert.ToString))
+                    window.Log("This file stays, because it changed after the SDK copied it: " + f);
+            }
+            await Load(map);
+        }
+
+        /// <summary>Bakes the map again when it has no bake for the game or changed after it.</summary>
+        private async Task<bool> HasNewBake(Row row, string target)
+        {
+            object build = row.Data.Get("builds").Get(target);
+            if (build != null && !build.Flag("old"))
+                return true;
+            window.Log(build == null ? "The map has no bake for " + target + "." : "The map changed after the last bake.");
+            return await BakeNow(row.Name, new[] { target });
+        }
+
         public async void Bake(string map, string[] targets)
         {
             await BakeNow(map, targets);
@@ -353,6 +430,7 @@ namespace BlrSdk
                 return false;
             int problems = targets.Sum(t => r.Get("targets").Get(t).Get("problems").Items().Count());
             window.Log(string.Format("{0}: the bake took {1} s, with {2} problems.", map, r.Number("seconds"), problems));
+            window.Log("The map is ready. Press \"Play\", \"Add to my game\" or \"Show the zip\".");
             await Load(map);
             return true;
         }
@@ -360,25 +438,21 @@ namespace BlrSdk
         public async void Play(string map, string target)
         {
             await Load(map);
-            object data = (List.SelectedItem as Row)?.Data;
-            if (data == null)
+            var row = List.SelectedItem as Row;
+            if (row == null)
             {
                 window.Log("The map " + map + " is not in the Content\\Maps folder of the editor.");
                 return;
             }
-            object build = data.Get("builds").Get(target);
-            if (build == null || build.Flag("old"))
-            {
-                window.Log(build == null ? "The map has no bake for " + target + "." : "The map changed after the last bake.");
-                if (!await BakeNow(map, new[] { target }))
-                    return;
-            }
+            if (!await HasNewBake(row, target))
+                return;
             int bots;
             int.TryParse(Bots.Text, out bots);
             object r = await window.Run("Starting Blacklight " + target + " with " + map, "play",
                 Args.Of("map", map, "target", target, "mode", (string)Mode.SelectedItem, "bots", bots));
             if (r != null)
                 window.Log("The game is starting. Close it before the next bake for " + target + ".");
+            await Load(map);
         }
     }
 }

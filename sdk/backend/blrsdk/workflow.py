@@ -39,11 +39,46 @@ def folder_of(s: Settings, name: str, target: str = '') -> str:
 
 
 def last_build(s: Settings, name: str, target: str) -> dict | None:
+    folder = folder_of(s, name, target)
     try:
-        with open(os.path.join(folder_of(s, name, target), RESULT), encoding='utf-8') as f:
-            return json.load(f)
+        with open(os.path.join(folder, RESULT), encoding='utf-8') as f:
+            b = json.load(f)
     except (OSError, ValueError):
         return None
+    # The editor folder can have another place since the bake.
+    b['packed'] = {k: v.replace(b['folder'], folder) if isinstance(v, str) else v for k, v in b['packed'].items()}
+    b.update(folder=folder, tree=os.path.join(folder, 'FoxGame'))
+    return b
+
+
+def ready_build(s: Settings, name: str, target: str) -> dict:
+    """The last bake of a map for a game. Stops when this game cannot use it."""
+    b = last_build(s, name, target)
+    if not b:
+        raise build.BuildError('Bake %s for %s first.' % (name, target))
+    if b['target'] != target:
+        raise build.BuildError('This bake of %s is for Blacklight %s and does not work in %s.' % (name, b['target'], target))
+    if not os.path.isdir(os.path.join(b['folder'], bundle.map_folder(name, target))):
+        raise build.BuildError('The bake of %s for %s is not complete. Bake the map again.' % (name, target))
+    return b
+
+
+def zip_of(b: dict) -> str:
+    """The zip of a bake for other players."""
+    path = b['packed'].get('client_zip' if b['target'] == '1.40' else 'zip', '')
+    return path if os.path.isfile(path) else ''
+
+
+def in_game(s: Settings, name: str, target: str, game: str, known: dict) -> str:
+    """'yes', 'old' when the files are not those of the last bake, or '' when the game does not have the map."""
+    folder = folder_of(s, name, target)
+    tree, result = os.path.join(folder, 'FoxGame'), os.path.join(folder, RESULT)
+    ours = bundle.map_files(name, target, known, tree)
+    there = [os.path.join(game, f) for f in ours if os.path.exists(os.path.join(game, f))]
+    if not there:
+        return ''
+    whole = len(there) == len(ours) and ours == set(bundle.tree_files(tree)) and os.path.exists(result)
+    return 'yes' if whole and min(map(os.path.getmtime, there)) >= os.path.getmtime(result) else 'old'
 
 
 def environment(s: Settings, target: str, progress=print) -> port.Env:
@@ -132,28 +167,37 @@ def _finish(s, cfg, cooked, name, target, friendly, version, banner, progress) -
 
 def installed(s: Settings, target: str) -> list:
     """The maps of the SDK that are in the game folder."""
-    record = os.path.join(s.game(target), 'FoxGame', 'blrsdk-installed.json')
-    if not os.path.exists(record):
-        return []
-    with open(record, encoding='utf-8') as f:
-        return sorted(json.load(f))
+    return sorted(bundle.read_record(s.game(target)))
+
+
+def closed_game(s: Settings, target: str) -> str:
+    game = s.game(target)
+    if play.is_running(game):
+        raise build.BuildError('Close Blacklight %s first. The game keeps its files open.' % target)
+    return game
 
 
 def install(s: Settings, name: str, target: str) -> dict:
-    game = s.game(target)
-    b = last_build(s, name, target)
-    if not b:
-        raise build.BuildError('Bake %s for %s first.' % (name, target))
-    if play.is_running(game):
-        raise build.BuildError('Close Blacklight %s first. The game keeps its files open.' % target)
-    return bundle.install(b['tree'], game)
+    b, game = ready_build(s, name, target), closed_game(s, target)
+    r = bundle.install(b['tree'], game)
+    # An earlier bake can have a sublevel that the map no longer has.
+    old = bundle.map_files(name, target, bundle.read_record(game), b['tree']) - set(bundle.tree_files(b['tree']))
+    if old:
+        bundle.uninstall(game, only=old)
+    return r
+
+
+def remove(s: Settings, name: str, target: str) -> dict:
+    game = closed_game(s, target)
+    ours = bundle.map_files(name, target, bundle.read_record(game), os.path.join(folder_of(s, name, target), 'FoxGame'))
+    if not ours:
+        raise build.BuildError('The SDK did not add %s to Blacklight %s.' % (name, target))
+    return bundle.uninstall(game, only=ours)
 
 
 def play_mode(s: Settings, name: str, target: str, mode: str) -> str:
     """Checks the mode against the sublevels of the last bake. Without a mode, it is TDM or the first mode of the map."""
-    b = last_build(s, name, target)
-    if not b:
-        raise build.BuildError('Bake %s for %s first.' % (name, target))
+    b = ready_build(s, name, target)
     stems = [os.path.splitext(f)[0] for _, _, files in os.walk(b['tree']) for f in files if f.lower().endswith(('.fmap', '.upk'))]
     modes = bundle.modes_of(name, stems, target)
     if mode and mode not in modes:

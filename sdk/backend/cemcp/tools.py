@@ -353,6 +353,11 @@ def register(tool) -> None:
         return ask("install", {"map": map_name, "target": target})
 
     @tool(destructive=True)
+    def remove_map(map_name: str, target: str) -> dict[str, Any]:
+        """Take one baked map out of the game folder. The bake stays in the SDK folder. The game must be closed."""
+        return ask("remove", {"map": map_name, "target": target})
+
+    @tool(destructive=True)
     def uninstall(target: str, contains: str = "") -> dict[str, Any]:
         """Remove the files that the SDK copied into a game folder. contains keeps this to files with that text in their path."""
         return ask("uninstall", {"target": target, "contains": contains})

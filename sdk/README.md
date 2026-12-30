@@ -56,7 +56,15 @@ In 3.02, **Play** starts a local BLRevive server and joins it. The server ends w
 
 A 3.02 server skips these map names in a playlist: Alley, COMP_HeavyMetal, COMP_Nuken, COMP_Piledriver, COMP_Vortex, Dropzone, Dropzone2, Nuken, OffShore and Slumlord. Save such a map under another name.
 
-The result is in `SDK\builds\<map>\<game>`. The zip in this folder is ready for other players.
+Below these buttons is **Your baked map**, with one row for each game:
+
+- **Add to my game** copies the bake into the game folder. A map that changed after the bake is baked again first. The game must be closed.
+- **Remove** takes the map out of the game folder. The bake stays in the SDK folder.
+- **Show the zip** marks the zip for other players. They extract it into their game folder, the folder with `Binaries` and `FoxGame`. The server needs the same files.
+
+A bake for 3.02 goes only into 3.02, and a bake for 1.40 only into 1.40. A button is gray when the game folder is not set or the map has no bake for that game. The text of the button says why.
+
+The result of a bake is in `SDK\builds\<map>\<game>`.
 
 - 1.40 gets a DLC folder with the map, a preview picture, a map list entry and a hash list for the server.
 - 3.02 gets the map files and a playlist file for BLRevive servers.
