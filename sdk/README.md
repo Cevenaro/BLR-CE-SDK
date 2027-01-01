@@ -92,6 +92,21 @@ A mod zip cannot contain sound banks. If a map has its own bank, the SDK names t
 
 The same check runs from the command line: `blrsdk.exe check_mod_zip file=<zip>`. It does not test the kinds of the objects in the packages. The launcher tests these before a map goes on the list of approved mods, so it can still refuse a map.
 
+### Publish to the community site
+
+**Publish to the community site** on the Maps page makes the mod zip and sends it for review.
+
+1. Select **Sign in with the browser** the first time, and allow the BLR SDK on the site.
+2. Select a new mod, or one of your mods for a new version. The SDK finds the mod with the same id.
+3. For a new mod, write a short description and a description. For a new version, write what changed.
+4. Select **Publish**. After the upload, the page of the mod opens in your browser. Add screenshots there.
+
+A moderator approves or rejects the mod. The list of your mods in this window shows the result. **Cancel** during the upload stops it and deletes the unfinished file on the site.
+
+The sign-in is in `SDK\site-login.bin`, encrypted for your Windows user. **Sign out** deletes it. Only this window can publish: the service and the AI assistant tools have no command for it.
+
+To use a test copy of the site, set the environment variable `BLRSDK_SITE` to its address, for example `http://127.0.0.1:5230`.
+
 ## Open a game map
 
 1. Select **BLR SDK > Open a game map**.
