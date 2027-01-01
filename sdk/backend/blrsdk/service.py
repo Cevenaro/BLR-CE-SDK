@@ -349,6 +349,19 @@ class Service:
         """Takes one baked map out of the game folder."""
         return workflow.remove(self.settings, map, target)
 
+    def mod_details(self, map: str) -> dict:
+        """The id, name, version, author and description that the mod zip of a map had last, or a proposal."""
+        return workflow.mod_details(self.settings, map)
+
+    def mod_zip(self, map: str, id: str = '', name: str = '', version: str = '', author: str = '', description: str = '') -> dict:
+        """Packs the last 1.40 bake of a map as one mod zip for players and servers, and checks it."""
+        return workflow.mod_zip(self.settings, map, id, name, version, author, description, self.progress)
+
+    def check_mod_zip(self, file: str) -> dict:
+        """Tests a mod zip against the rules for map mods. Without problems it is ready for an upload."""
+        from . import modzip
+        return modzip.check(file)
+
     def uninstall(self, target: str, contains: str = '') -> dict:
         """Removes the files that the SDK copied into the game folder."""
         from . import bundle, play

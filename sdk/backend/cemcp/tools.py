@@ -357,6 +357,17 @@ def register(tool) -> None:
         """Take one baked map out of the game folder. The bake stays in the SDK folder. The game must be closed."""
         return ask("remove", {"map": map_name, "target": target})
 
+    @tool()
+    def make_mod_zip(map_name: str, id: str = "", name: str = "", version: str = "", author: str = "", description: str = "") -> dict[str, Any]:
+        """Pack the last 1.40 bake of a map as one mod zip with mod.json, for players and servers. Empty details come from the last mod zip of the map. The id must stay the same in every version, and each new version needs a higher number. This only writes a file: the user publishes it."""
+        r = ask("mod_zip", {"map": map_name, "id": id, "name": name, "version": version, "author": author, "description": description})
+        return {k: v for k, v in r.items() if k != "problems"}
+
+    @tool(read_only=True)
+    def check_mod_zip(file: str) -> dict[str, Any]:
+        """Test a mod zip against the rules for 1.40 map mods: its layout, mod.json, the hash of every file, and packages without script code."""
+        return ask("check_mod_zip", {"file": file})
+
     @tool(destructive=True)
     def uninstall(target: str, contains: str = "") -> dict[str, Any]:
         """Remove the files that the SDK copied into a game folder. contains keeps this to files with that text in their path."""

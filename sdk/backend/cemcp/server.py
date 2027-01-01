@@ -30,7 +30,7 @@ mcp = FastMCP(
         f"Drives the Blacklight: Retribution community editor at {EDITOR_ROOT} and its SDK for the games 1.40 and 3.02. "
         "Start with editor_status and sdk_status. "
         "Maps: launch_editor, new_level, open_map or open_game_map (a finished map of a game), import_t3d, build_geometry, build_paths, build_lighting, map_check, save_map, "
-        "bake_map, then install_map with play_map or test_map. "
+        "bake_map, then install_map with play_map or test_map. make_mod_zip packs a 1.40 bake for the community site. "
         "Assets: search_assets finds objects in 1.40, 3.02 and the editor. import_assets copies them into the editor, port_assets "
         "makes a package for the other game, export_assets compiles editor assets for a game, new_materials makes materials from pictures. "
         "Scripts: decompile_scripts one time, then search_scripts and read_script. "

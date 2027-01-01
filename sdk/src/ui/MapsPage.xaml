@@ -107,6 +107,31 @@
                 <Button x:Name="Zip302" Grid.Column="3" Grid.Row="1" Content="Show the zip" Tag="3.02" Click="OnZip" Margin="0,3,6,3" ToolTipService.ShowOnDisabled="True" />
                 <TextBlock x:Name="InGame302" Grid.Row="1" Grid.Column="4" Style="{StaticResource Hint}" VerticalAlignment="Center" />
             </Grid>
+            <TextBlock x:Name="ModTitle" DockPanel.Dock="Top" Style="{StaticResource Title}" Text="Mod zip for 1.40" Margin="0,12,0,4" />
+            <Grid DockPanel.Dock="Top" x:Name="ModPart">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="32" />
+                    <RowDefinition Height="32" />
+                </Grid.RowDefinitions>
+                <TextBlock Text="Name" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <TextBox x:Name="ModName" Grid.Column="1" Margin="0,3,10,3" MaxLength="40" ToolTip="The name that players see." AutomationProperties.Name="Mod name" />
+                <TextBlock Grid.Column="2" Text="Id" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <TextBox x:Name="ModId" Grid.Column="3" Grid.ColumnSpan="2" Margin="0,3,6,3" MaxLength="48" AutomationProperties.Name="Mod id"
+                         ToolTip="Lowercase letters, digits, &quot;-&quot; and &quot;_&quot;. Keep the same id in every version of the map." />
+                <TextBlock Grid.Row="1" Text="Author" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <TextBox x:Name="ModAuthor" Grid.Row="1" Grid.Column="1" Margin="0,3,10,3" MaxLength="40" ToolTip="Your player name in the game." AutomationProperties.Name="Mod author" />
+                <TextBlock Grid.Row="1" Grid.Column="2" Text="Version" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <TextBox x:Name="ModVersion" Grid.Row="1" Grid.Column="3" Margin="0,3,6,3" MaxLength="20" AutomationProperties.Name="Mod version"
+                         ToolTip="Three numbers, for example 1.0.0. Each new version needs a higher number." />
+                <Button x:Name="MakeMod" Grid.Row="1" Grid.Column="4" Content="Make the mod zip" Click="OnMod" Margin="0,3,6,3" ToolTipService.ShowOnDisabled="True" />
+            </Grid>
             <TextBlock x:Name="ReportTitle" DockPanel.Dock="Top" Style="{StaticResource Title}" Text="Report of the last bake" Margin="0,12,0,4" />
             <TextBox x:Name="Report" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Consolas" FontSize="11"
                      VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" />

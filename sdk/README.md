@@ -71,6 +71,27 @@ The result of a bake is in `SDK\builds\<map>\<game>`.
 
 A bake uses shaders and game data only from the target game. If the target game has no shader for a material, the bake takes the shader from the editor, and then from the other game. All new shaders go into the package of the map.
 
+### Mod zip for 1.40
+
+**Mod zip for 1.40** on the Maps page packs the last 1.40 bake as one file for the community site. Players and servers use the same file.
+
+1. Bake the map for 1.40.
+2. Fill in the name, the id, the author and the version. The author is your player name in the game. The SDK stores them for the next time.
+3. Select **Make the mod zip**. The SDK writes `SDK\builds\<map>\mod\<id>-<version>.zip` and checks it.
+
+Keep the same id in every version of the map, and give each new version a higher number.
+
+| In the zip | Content |
+| --- | --- |
+| `mod.json` | The id, name, version and author, the maps with their modes, and the size and SHA-256 of each file |
+| `files/` | The packages and textures of the map, and a `FoxMapInfo.ini` with only the map |
+
+The zip has no script package and no settings files, because a map mod cannot change the game. It works only with a launcher and a server that support map mods. For a copy by hand, use **Show the zip**.
+
+A mod zip cannot contain sound banks. If a map has its own bank, the SDK names the bank that is missing.
+
+The same check runs from the command line: `blrsdk.exe check_mod_zip file=<zip>`. It does not test the kinds of the objects in the packages. The launcher tests these before a map goes on the list of approved mods, so it can still refuse a map.
+
 ## Open a game map
 
 1. Select **BLR SDK > Open a game map**.
