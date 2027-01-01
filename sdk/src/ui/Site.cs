@@ -50,6 +50,9 @@ namespace BlrSdk
             Address = new Uri(string.IsNullOrEmpty(own) ? Online : own);
             if (!Safe(Address))
                 throw new SiteException("The address of the site must start with https://.");
+            // The editor runs .NET with the defaults of version 4.0, which has only TLS 1.0. The site needs TLS 1.2.
+            if (ServicePointManager.SecurityProtocol != SecurityProtocolType.SystemDefault)
+                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             http.DefaultRequestHeaders.ExpectContinue = false;
             http.DefaultRequestHeaders.UserAgent.ParseAdd("BLR-SDK/" + typeof(Site).Assembly.GetName().Version.ToString(3));
             Load();
