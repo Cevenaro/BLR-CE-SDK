@@ -9,11 +9,12 @@ import time
 
 from texport import port
 
-from . import build, bundle, cooker, navigation, play, validate
+from . import build, bundle, cooker, modzip, navigation, play, validate
 from .settings import COOKED, Settings
 
 TARGETS = ('1.40', '3.02')
 RESULT = 'build.json'
+DETAILS = 'mod-details.json'        # the last id, name, version and author of a mod zip, next to the bakes of the map
 
 
 def maps(editor: str) -> list:
@@ -193,6 +194,49 @@ def remove(s: Settings, name: str, target: str) -> dict:
     if not ours:
         raise build.BuildError('The SDK did not add %s to Blacklight %s.' % (name, target))
     return bundle.uninstall(game, only=ours)
+
+
+def mod_details(s: Settings, name: str) -> dict:
+    """The details for the mod zip of a map: those of its last mod zip, or a first proposal with the author of the newest one."""
+    def read(m: str) -> dict:
+        try:
+            with open(os.path.join(folder_of(s, m), DETAILS), encoding='utf-8') as f:
+                d = json.load(f)
+            return {k: v for k, v in d.items() if isinstance(v, str)} if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            return {}
+    out = {'id': name.lower(), 'name': name, 'version': '1.0.0', 'author': '', 'description': ''}
+    known = read(name)
+    if not known.get('author'):
+        root = os.path.join(s.home, 'builds')
+        others = [m for m in (os.listdir(root) if os.path.isdir(root) else ()) if os.path.isfile(os.path.join(root, m, DETAILS))]
+        newest = max(others, key=lambda m: os.path.getmtime(os.path.join(root, m, DETAILS)), default='')
+        known['author'] = read(newest).get('author', '') if newest else ''
+    return {k: known.get(k, v) for k, v in out.items()}
+
+
+def mod_zip(s: Settings, name: str, id: str = '', title: str = '', version: str = '', author: str = '', description: str = '',
+            progress=print) -> dict:
+    """Packs the last 1.40 bake of a map as one mod zip for players and servers. Empty details come from mod_details."""
+    b = ready_build(s, name, '1.40')
+    given = {'id': id, 'name': title, 'version': version, 'author': author, 'description': description}
+    d = dict(mod_details(s, name), **{k: v.strip() for k, v in given.items() if v.strip()})
+    progress('Packing the mod %s %s' % (d['id'], d['version']))
+    r = modzip.make(os.path.join(b['folder'], bundle.map_folder(name, '1.40')), os.path.join(folder_of(s, name), 'mod'), **d)
+    path = os.path.join(folder_of(s, name), DETAILS)
+    with open(path + '.new', 'w', encoding='utf-8') as f:
+        json.dump(d, f, indent=2, ensure_ascii=False)
+    os.replace(path + '.new', path)
+    notes = []
+    banks = [f for f in bundle.tree_files(b['tree']) if f.lower().endswith('.bnk')]
+    if banks:
+        notes.append('The mod zip has no sound banks, so the sounds of these banks are missing: %s.' % ', '.join(map(os.path.basename, banks)))
+    if b['problems']:
+        notes.append('The bake has %d problems. Read its report before you publish the mod.' % len(b['problems']))
+    source = next((m for m in maps(s.editor) if m['name'].lower() == name.lower()), None)
+    if source and source['time'] > os.path.getmtime(os.path.join(b['folder'], RESULT)):
+        notes.append('The map changed after the bake. Bake it again to have the changes in the mod.')
+    return dict(r, notes=notes)
 
 
 def play_mode(s: Settings, name: str, target: str, mode: str) -> str:

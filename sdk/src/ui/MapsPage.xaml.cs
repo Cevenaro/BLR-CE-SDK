@@ -15,6 +15,7 @@ namespace BlrSdk
         private const string EditorMaps = "the editor";
         private readonly SdkWindow window;
         private int wanted;
+        private string modMap;      // the map of the details in the mod fields
 
         public sealed class GameRow
         {
@@ -78,7 +79,7 @@ namespace BlrSdk
             Visibility on = Visibility.Visible, off = Visibility.Collapsed;
             Games.Visibility = GameActions.Visibility = game ? on : off;
             GameShaders.Visibility = Source == "3.02" ? on : off;
-            List.Visibility = Actions.Visibility = ModeNote.Visibility = FilesTitle.Visibility = Files.Visibility = game ? off : on;
+            List.Visibility = Actions.Visibility = ModeNote.Visibility = FilesTitle.Visibility = Files.Visibility = ModTitle.Visibility = ModPart.Visibility = game ? off : on;
             SourceHint.Text = game ? "Finished maps of the game. The SDK makes an editable level from one."
                 : "Maps in the folder Content\\Maps. A bake cooks the saved map file, converts it for the game and checks the result.";
             ReportTitle.Text = game ? "The new level" : "Report of the last bake";
@@ -316,6 +317,11 @@ namespace BlrSdk
                 ((TextBlock)FindName("InGame" + n)).Text = noGame != null ? "No game folder" : row == null ? "" :
                     state == "yes" ? "In your game" : state == "old" ? "In your game, not up to date" : "Not in your game";
             }
+            object bake = row?.Data.Get("builds").Get("1.40");
+            bool old = bake != null && bake.Flag("old");
+            Allow(MakeMod, row == null ? "Select a map first." : bake == null ? "Bake the map for 1.40 first."
+                : old && !Paths.HasGame("1.40") ? "The map changed after the bake. Set the folder of Blacklight 1.40 on the Settings page to bake it again." : null,
+                (old ? "The map changed after the bake. Bakes it again, then packs" : "Packs") + " the 1.40 bake as one zip for the community site, and checks it. Players and servers use the same file. It needs a launcher and a server with map mods.");
         }
 
         private async void OnSelect(object sender, SelectionChangedEventArgs e)
@@ -328,6 +334,9 @@ namespace BlrSdk
                 return;
             MapTitle.Text = row.Name;
             ShowModes(row);
+            await ShowMod(row);
+            if (List.SelectedItem != row)
+                return;
             var text = new StringBuilder();
             foreach (string t in Paths.Targets.Where(t => row.Data.Get("builds").Get(t) != null))
             {
@@ -380,6 +389,36 @@ namespace BlrSdk
             Process.Start("explorer.exe", "/select,\"" + zip + "\"");
             window.Log("Send " + Path.GetFileName(zip) + " to the other players. They extract it into their folder of Blacklight " + target +
                 ", the folder with Binaries and FoxGame. The server needs the same files.");
+        }
+
+        /// <summary>Fills the mod fields. The text of the user stays while the same map is selected.</summary>
+        private async Task ShowMod(Row row)
+        {
+            if (modMap == row.Name)
+                return;
+            object d = await window.Ask("mod_details", Args.Of("map", row.Name));
+            if (d == null || List.SelectedItem != row)
+                return;
+            modMap = row.Name;
+            ModName.Text = d.Text("name");
+            ModId.Text = d.Text("id");
+            ModAuthor.Text = d.Text("author");
+            ModVersion.Text = d.Text("version");
+        }
+
+        private async void OnMod(object sender, RoutedEventArgs e)
+        {
+            var row = (Row)List.SelectedItem;
+            var details = Args.Of("map", row.Name, "name", ModName.Text, "id", ModId.Text, "author", ModAuthor.Text, "version", ModVersion.Text);
+            if (!await HasNewBake(row, "1.40"))
+                return;
+            object r = await window.Run("Making the mod zip of " + row.Name, "mod_zip", details);
+            if (r == null)
+                return;
+            foreach (string n in r.Items("notes").Select(Convert.ToString))
+                window.Log("Note: " + n);
+            window.Log("The mod zip passed the check: " + r.Text("file"));
+            Process.Start("explorer.exe", "/select,\"" + r.Text("file") + "\"");
         }
 
         private async void OnAdd(object sender, RoutedEventArgs e)
