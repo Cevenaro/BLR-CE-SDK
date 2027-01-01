@@ -319,9 +319,10 @@ namespace BlrSdk
             }
             object bake = row?.Data.Get("builds").Get("1.40");
             bool old = bake != null && bake.Flag("old");
-            Allow(MakeMod, row == null ? "Select a map first." : bake == null ? "Bake the map for 1.40 first."
-                : old && !Paths.HasGame("1.40") ? "The map changed after the bake. Set the folder of Blacklight 1.40 on the Settings page to bake it again." : null,
-                (old ? "The map changed after the bake. Bakes it again, then packs" : "Packs") + " the 1.40 bake as one zip for the community site, and checks it. Players and servers use the same file. It needs a launcher and a server with map mods.");
+            string noZip = row == null ? "Select a map first." : bake == null ? "Bake the map for 1.40 first."
+                : old && !Paths.HasGame("1.40") ? "The map changed after the bake. Set the folder of Blacklight 1.40 on the Settings page to bake it again." : null;
+            Allow(Publish, noZip, "Makes the mod zip, then sends it to the community site after you sign in. A moderator looks at it before others can download it.");
+            Allow(MakeMod, noZip, (old ? "The map changed after the bake. Bakes it again, then packs" : "Packs") + " the 1.40 bake as one zip for the community site, and checks it. Players and servers use the same file. It needs a launcher and a server with map mods.");
         }
 
         private async void OnSelect(object sender, SelectionChangedEventArgs e)
@@ -408,17 +409,32 @@ namespace BlrSdk
 
         private async void OnMod(object sender, RoutedEventArgs e)
         {
+            object r = await MakeZip();
+            if (r != null)
+                Process.Start("explorer.exe", "/select,\"" + r.Text("file") + "\"");
+        }
+
+        private async void OnPublish(object sender, RoutedEventArgs e)
+        {
+            object r = await MakeZip();
+            if (r != null)
+                new PublishWindow(window, r) { Owner = window }.ShowDialog();
+        }
+
+        /// <summary>Makes and checks the mod zip of the selected map. Returns null after an error.</summary>
+        private async Task<object> MakeZip()
+        {
             var row = (Row)List.SelectedItem;
             var details = Args.Of("map", row.Name, "name", ModName.Text, "id", ModId.Text, "author", ModAuthor.Text, "version", ModVersion.Text);
             if (!await HasNewBake(row, "1.40"))
-                return;
+                return null;
             object r = await window.Run("Making the mod zip of " + row.Name, "mod_zip", details);
             if (r == null)
-                return;
+                return null;
             foreach (string n in r.Items("notes").Select(Convert.ToString))
                 window.Log("Note: " + n);
             window.Log("The mod zip passed the check: " + r.Text("file"));
-            Process.Start("explorer.exe", "/select,\"" + r.Text("file") + "\"");
+            return r;
         }
 
         private async void OnAdd(object sender, RoutedEventArgs e)

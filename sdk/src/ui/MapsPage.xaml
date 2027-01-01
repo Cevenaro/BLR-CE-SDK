@@ -119,6 +119,7 @@
                 <Grid.RowDefinitions>
                     <RowDefinition Height="32" />
                     <RowDefinition Height="32" />
+                    <RowDefinition Height="32" />
                 </Grid.RowDefinitions>
                 <TextBlock Text="Name" VerticalAlignment="Center" Margin="0,0,8,0" />
                 <TextBox x:Name="ModName" Grid.Column="1" Margin="0,3,10,3" MaxLength="40" ToolTip="The name that players see." AutomationProperties.Name="Mod name" />
@@ -131,6 +132,8 @@
                 <TextBox x:Name="ModVersion" Grid.Row="1" Grid.Column="3" Margin="0,3,6,3" MaxLength="20" AutomationProperties.Name="Mod version"
                          ToolTip="Three numbers, for example 1.0.0. Each new version needs a higher number." />
                 <Button x:Name="MakeMod" Grid.Row="1" Grid.Column="4" Content="Make the mod zip" Click="OnMod" Margin="0,3,6,3" ToolTipService.ShowOnDisabled="True" />
+                <Button x:Name="Publish" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="4" HorizontalAlignment="Right" Content="Publish to the community site..."
+                        Click="OnPublish" Margin="0,3,6,3" ToolTipService.ShowOnDisabled="True" />
             </Grid>
             <TextBlock x:Name="ReportTitle" DockPanel.Dock="Top" Style="{StaticResource Title}" Text="Report of the last bake" Margin="0,12,0,4" />
             <TextBox x:Name="Report" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Consolas" FontSize="11"
