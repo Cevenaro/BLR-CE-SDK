@@ -20,6 +20,12 @@ The SDK does not change the files of the editor. It never changes the shader cac
 3. Start the editor. After some seconds, the menu bar has the entry **BLR SDK**.
 4. Open **BLR SDK > Settings** and check the folders of the games. Select the folder with `Binaries` and `FoxGame`. In some copies of 1.40 this is the folder `Live`.
 
+To update the SDK:
+
+1. Close the editor and the AI assistants that use the MCP server of the SDK. They keep files open, and Windows then skips these files.
+2. Delete the folder `SDK\backend`. If Windows cannot delete it, a program still uses it.
+3. Extract the new zip over the old files. Your settings, bakes and ports stay.
+
 You need the folder of a game for its bakes. Without the folder, the menu rows for this game are grey.
 
 A bake needs 6 GB of free disk space. 16 GB of memory is the minimum for a large map.

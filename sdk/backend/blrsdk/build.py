@@ -128,8 +128,8 @@ def cook_levels(editor: str, stems: list, log_path: str, progress=print) -> dict
     return {'files': files, 'seconds': round(time.time() - t), 'errors': errors, 'log': log_path}
 
 
-# The cooker always writes these when the editor is open.
-HARMLESS = re.compile('Failed to bind listen socket|Skipping saving the shader cache')
+# The cooker always writes the first two when the editor is open. The third names its own output of the cook before.
+HARMLESS = re.compile(r'Failed to bind listen socket|Skipping saving the shader cache|Ambiguous package name: Using .*, not .*\\CookedPCConsole\\')
 
 
 def _follow(path: str, seen: int, progress) -> int:

@@ -70,9 +70,8 @@ def _name(p: Package, ref: int) -> str:
     return p.path_of(ref) if ref else ''
 
 
-def static_mesh(p: Package, idx: int) -> Mesh:
-    e = p.exports[idx - 1]
-    _, _, tail = p.split(e)
+def _static_sections(p: Package, tail: bytes) -> tuple:
+    """(reader behind the sections, [(material, first index, faces)]) of the first detail level"""
     t = _Tail(tail, 28 + 4 + 24)
     t.bulk()
     t.bulk()
@@ -82,8 +81,8 @@ def static_mesh(p: Package, idx: int) -> Mesh:
     t.o += 12
     if t.get('i') < 1:
         raise MeshError('the mesh has no detail level')
-    m = Mesh()
     t.bulk_data()
+    sections = []
     for _ in range(t.get('i')):
         mat = t.get('i')
         t.o += 12
@@ -91,7 +90,23 @@ def static_mesh(p: Package, idx: int) -> Mesh:
         t.o += 12
         n = t.get('i')
         t.o += 8 * n + 1
-        m.sections.append((_name(p, mat), first // 3, faces))
+        sections.append((mat, first, faces))
+    return t, sections
+
+
+def materials(p: Package, idx: int) -> list:
+    """References of the materials that a mesh is drawn with."""
+    e = p.exports[idx - 1]
+    tail = p.split(e)[2]
+    if p.class_of(e) == 'StaticMesh':
+        return [mat for mat, _, _ in _static_sections(p, tail)[1]]
+    return np.frombuffer(_Tail(tail, 28).array(4)[1], '<i4').tolist()
+
+
+def static_mesh(p: Package, idx: int) -> Mesh:
+    t, sections = _static_sections(p, p.split(p.exports[idx - 1])[2])
+    m = Mesh()
+    m.sections = [(_name(p, mat), first // 3, faces) for mat, first, faces in sections]
     t.get('ii')
     size, n, raw = t.bulk()
     m.points = np.frombuffer(raw, '<f4').reshape(n, size // 4)[:, :3].copy()

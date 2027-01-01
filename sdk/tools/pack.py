@@ -1,6 +1,6 @@
 """Builds every part of the SDK and packs them for the folder of the community editor.
 
-    python tools/pack.py --editor <folder of the community editor> [--version 1.1.4-BETA] [--only zip]
+    python tools/pack.py --editor <folder of the community editor> [--version 1.1.4r2-BETA] [--only zip]
 
 Needs the packages of backend/requirements.txt, PyInstaller, the .NET SDK and the C++ tools of Visual Studio."""
 import argparse
@@ -43,7 +43,7 @@ def programs(editor: str):
         run('dotnet', 'build', '-c', 'Release', '-o', fresh(os.path.join(BUILD, part)), cwd=os.path.join(ROOT, 'src', part))
 
 
-def service():
+def service(version: str):
     """The Python part as blrsdk.exe, with its own Python."""
     out, backend = fresh(os.path.join(BUILD, 'service')), os.path.join(ROOT, 'backend')
     data = []
@@ -53,6 +53,8 @@ def service():
                 data += ['--add-data', '%s%s%s' % (os.path.join(backend, package, f), os.pathsep, package)]
     skip = [x for m in ('tkinter', 'matplotlib', 'scipy', 'pytest', 'IPython') for x in ('--exclude-module', m)]
     run(sys.executable, '-m', 'PyInstaller', '--noconfirm', '--onedir', '--console', '--name', 'blrsdk', '--paths', backend,
+        # An update over open files must not mix the libraries of two versions.
+        '--contents-directory', '_internal-' + version,
         '--distpath', out, '--workpath', os.path.join(BUILD, 'pyinstaller'), '--specpath', os.path.join(BUILD, 'pyinstaller'),
         *skip, *data, os.path.join(backend, 'main.py'))
 
@@ -123,13 +125,13 @@ def pack(editor: str, version: str) -> str:
 if __name__ == '__main__':
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument('--editor', default=os.path.join(os.path.dirname(ROOT), 'Blacklight Retribution Community Editor'))
-    a.add_argument('--version', default='1.1.4-BETA')
+    a.add_argument('--version', default='1.1.4r2-BETA')
     a.add_argument('--only', choices=('programs', 'service', 'zip'))
     o = a.parse_args()
     if o.only in (None, 'programs'):
         programs(o.editor)
     if o.only in (None, 'service'):
-        service()
+        service(o.version)
     licenses()
     p = pack(o.editor, o.version)
     print(p, '%.1f MB' % (os.path.getsize(p) / 1e6))

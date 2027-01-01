@@ -10,8 +10,11 @@ from texport.net140 import tag_start
 from texport.shadercache import Cache
 from texport.upk import Package
 
+from . import mesh
+
 BLOCK = {'PF_DXT1': 8, 'PF_DXT3': 16, 'PF_DXT5': 16, 'PF_BC5': 16}
 DIRECTX = {'SM3': 'DirectX 9', 'SM5': 'DirectX 11'}
+HOLDERS = ('ObjectProperty', 'ComponentProperty', 'InterfaceProperty', 'ArrayProperty', 'StructProperty', 'MapProperty')     # can hold an object
 PIXEL = {'PF_A8R8G8B8': 4, 'PF_G8': 1, 'PF_V8U8': 2, 'PF_FloatRGBA': 8, 'PF_A1': 0}
 
 
@@ -33,6 +36,33 @@ def mip_size(fmt: str, w: int, h: int):
     if PIXEL.get(fmt):
         return w * h * PIXEL[fmt]
     return None
+
+
+def only_parent(p: Package, idx: int) -> bool:
+    """A material instance that other instances are made from, and that nothing in the package is drawn with."""
+    ref, child = struct.pack('<i', idx), False
+    for i, e in enumerate(p.exports, 1):
+        if i == idx or ref not in e.data:
+            continue
+        cls, s = p.class_of(e), tag_start(p, e.data)
+        if s is None:
+            continue
+        props, end = p.props(e.data, s)
+        if cls.startswith('MaterialInstance') and any(q.name == 'Parent' and q.value == ref for q in props):
+            child = True
+            props = [q for q in props if q.name != 'Parent']
+        if any(ref in q.value for q in props if q.type in HOLDERS):
+            return False
+        # Only these classes keep materials behind their properties. In other data the number is there by chance.
+        if cls == 'ModelComponent' and ref in e.data[end:]:
+            return False
+        if cls in ('StaticMesh', 'SkeletalMesh'):
+            try:
+                if idx in mesh.materials(p, i):
+                    return False
+            except (mesh.MeshError, struct.error, ValueError):
+                return False
+    return child
 
 
 def validate(path: str, env, tfc_dirs) -> dict:
@@ -88,7 +118,7 @@ def validate(path: str, env, tfc_dirs) -> dict:
             if not all(values.values()):
                 used = set(found[0].texture_slots(found[1]).values()) & set(values)
                 # Stock files have a few instances with one empty texture, but none without any.
-                if used and not any(values[n] for n in used):
+                if used and not any(values[n] for n in used) and not only_parent(p, i):
                     bad.append('%s %s: no texture for %s' % (cls, where, ', '.join(sorted(used))))
         elif cls == 'Terrain':
             try:

@@ -137,7 +137,9 @@ namespace BlrSdk
                 if (d.TryGetValue("log", out text))
                     log?.Invoke((string)text);
                 else if (d.TryGetValue("error", out text))
-                    answer?.TrySetException(new BackendException((string)text));
+                    answer?.TrySetException(new BackendException(((string)text).StartsWith("There is no command ")
+                        ? "The last update of the SDK is not complete: the folder SDK\\backend is from another version. Close the editor and "
+                        + "the AI assistants that use the SDK. Then delete the folder SDK\\backend and extract the zip of the SDK again." : (string)text));
                 else
                     answer?.TrySetResult(d["result"]);
             }
